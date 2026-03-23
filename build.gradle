@@ -200,6 +200,9 @@ dependencies {
     implementation fg.deobf("curse.maven:superb-warfare-1218165:6982132")
 //    implementation fg.deobf("curse.maven:nyfs-spiders-686058:4728359")
 
+    testImplementation platform("org.junit:junit-bom:5.10.2")
+    testImplementation "org.junit.jupiter:junit-jupiter"
+
     // Example mod dependency with JEI - using fg.deobf() ensures the dependency is remapped to your development mappings
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
     // compileOnly fg.deobf("mezz.jei:jei-${mc_version}-common-api:${jei_version}")
@@ -279,7 +282,18 @@ publishing {
 }
 
 tasks.withType(JavaCompile).configureEach {
+    source(fileTree('NyfsSpiders-1.20.x/Common/src/main/java') {
+        include 'com/nyfaria/nyfsspiders/common/entity/movement/AdvancedPathFinder.java'
+        include 'com/nyfaria/nyfsspiders/common/entity/movement/AdvancedWalkNodeProcessor.java'
+        include 'com/nyfaria/nyfsspiders/common/entity/movement/CustomPathFinder.java'
+        include 'com/nyfaria/nyfsspiders/common/entity/movement/DirectionalPathPoint.java'
+        include 'com/nyfaria/nyfsspiders/common/entity/movement/IAdvancedPathFindingEntity.java'
+    })
     options.encoding = 'UTF-8' // Use the UTF-8 charset for Java compilation
+}
+
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
 }
 
 idea {

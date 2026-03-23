@@ -1,8 +1,10 @@
 package com.scarasol.fungalhazard.event;
 
 import com.scarasol.fungalhazard.FungalHazardMod;
+import com.scarasol.fungalhazard.command.SurfacePathDebugCommand;
 import com.scarasol.fungalhazard.api.IFungalContainer;
 import com.scarasol.fungalhazard.configuration.CommonConfig;
+import com.scarasol.fungalhazard.entity.ai.surface.debug.SurfacePathPreviewManager;
 import com.scarasol.fungalhazard.entity.ai.fsm.FungalZombieStates;
 import com.scarasol.fungalhazard.entity.arachnid.LurkerEntity;
 import com.scarasol.fungalhazard.entity.humanoid.AbstractHumanoidFungalZombie;
@@ -22,6 +24,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.MobSpawnEvent;
 import net.minecraftforge.event.entity.living.ZombieEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
@@ -42,6 +46,18 @@ public class EventHandler {
 //            event.setCanceled(true);
 //        }
 //    }
+
+    @SubscribeEvent
+    public static void registerCommands(RegisterCommandsEvent event) {
+        SurfacePathDebugCommand.register(event.getDispatcher());
+    }
+
+    @SubscribeEvent
+    public static void serverTick(TickEvent.ServerTickEvent event) {
+        if (event.phase == TickEvent.Phase.END) {
+            SurfacePathPreviewManager.tick(event.getServer());
+        }
+    }
 
     @SubscribeEvent
     public static void zombieReplace(MobSpawnEvent.FinalizeSpawn event) {
