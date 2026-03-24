@@ -2,11 +2,20 @@ package com.scarasol.fungalhazard.command;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.LongArgumentType;
 import com.scarasol.fungalhazard.entity.ai.surface.LevelSurfaceWorldView;
 import com.scarasol.fungalhazard.entity.ai.surface.SurfaceAStarPathFinder;
 import com.scarasol.fungalhazard.entity.ai.surface.SurfacePathNode;
 import com.scarasol.fungalhazard.entity.ai.surface.SurfacePathPlanner;
 import com.scarasol.fungalhazard.entity.ai.surface.SurfacePathSupport;
+import com.scarasol.fungalhazard.entity.ai.surface.SurfaceWorldView;
+import com.scarasol.fungalhazard.entity.ai.surface.benchmark.SurfaceBenchmarkRunner;
+import com.scarasol.fungalhazard.entity.ai.surface.benchmark.SurfaceBenchmarkReportWriter;
+import com.scarasol.fungalhazard.entity.ai.surface.benchmark.SurfaceBenchmarkStats;
+import com.scarasol.fungalhazard.entity.ai.surface.benchmark.SurfaceScenarioMaterializer;
+import com.scarasol.fungalhazard.entity.ai.surface.benchmark.SurfaceSyntheticScenario;
+import com.scarasol.fungalhazard.entity.ai.surface.benchmark.SurfaceSyntheticScenarioFactory;
+import com.scarasol.fungalhazard.entity.ai.surface.benchmark.SurfaceTruthOracle;
 import com.scarasol.fungalhazard.entity.ai.surface.reference.nyf.NyfSurfacePathFinder;
 import com.scarasol.fungalhazard.entity.ai.surface.debug.SurfacePathPreviewExecutor;
 import com.scarasol.fungalhazard.entity.ai.surface.debug.SurfacePathPreviewStyle;
@@ -17,12 +26,18 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 
-import java.util.EnumSet;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 public final class SurfacePathDebugCommand {
 
     private static final int PREVIEW_DURATION_TICKS = 120 * 20;
+    private static final long DEFAULT_BENCHMARK_SEED = 20260324L;
+    private static final int DEFAULT_BENCHMARK_COUNT = 128;
+    private static final int DEFAULT_WARMUP_RUNS = 1;
+    private static final int DEFAULT_MEASURED_RUNS = 3;
+    private static final BlockPos BENCHMARK_OFFSET = new BlockPos(16, 24, 16);
 
     private SurfacePathDebugCommand() {
     }
@@ -37,6 +52,20 @@ public final class SurfacePathDebugCommand {
                                                 context.getSource(),
                                                 BlockPosArgument.getLoadedBlockPos(context, "pos1"),
                                                 BlockPosArgument.getLoadedBlockPos(context, "pos2")
+                                        )))))
+                .then(Commands.literal("path_benchmark")
+                        .executes(context -> runBenchmark(context.getSource(), DEFAULT_BENCHMARK_COUNT, DEFAULT_BENCHMARK_SEED))
+                        .then(Commands.argument("count", IntegerArgumentType.integer(1, 512))
+                                .executes(context -> runBenchmark(
+                                        context.getSource(),
+                                        IntegerArgumentType.getInteger(context, "count"),
+                                        DEFAULT_BENCHMARK_SEED
+                                ))
+                                .then(Commands.argument("seed", LongArgumentType.longArg())
+                                        .executes(context -> runBenchmark(
+                                                context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "count"),
+                                                LongArgumentType.getLong(context, "seed")
                                         ))))));
     }
 
@@ -147,5 +176,75 @@ public final class SurfacePathDebugCommand {
             case WEST -> "W";
             case EAST -> "E";
         };
+    }
+
+    private static int runBenchmark(CommandSourceStack source, int count, long seed) {
+        ServerLevel level = source.getLevel();
+        source.sendSuccess(() -> Component.literal("Running surface benchmark: scenarios=" + count + ", seed=" + seed + "..."), false);
+
+        List<SurfaceSyntheticScenario> scenarios = SurfaceSyntheticScenarioFactory.generateSuite(seed, count);
+        List<SurfaceBenchmarkStats.Observation> oursObservations = new ArrayList<>();
+        List<SurfaceBenchmarkStats.Observation> nyfObservations = new ArrayList<>();
+        SurfaceWorldView levelWorld = new LevelSurfaceWorldView(level);
+        BlockPos benchmarkOrigin = BlockPos.containing(source.getPosition()).offset(BENCHMARK_OFFSET);
+
+        for (int i = 0; i < scenarios.size(); i++) {
+            SurfaceSyntheticScenario scenario = scenarios.get(i);
+            try (SurfaceScenarioMaterializer.Placement placement = SurfaceScenarioMaterializer.place(level, benchmarkOrigin, scenario)) {
+                SurfaceTruthOracle.OracleResult truth = SurfaceTruthOracle.solve(scenario.world(), scenario.startPos(), scenario.goalPos());
+
+                SurfaceBenchmarkRunner.BenchmarkRun oursRun = SurfaceBenchmarkRunner.benchmark(
+                        new SurfaceAStarPathFinder(),
+                        levelWorld,
+                        placement.startPos(),
+                        placement.goalPos(),
+                        DEFAULT_WARMUP_RUNS,
+                        DEFAULT_MEASURED_RUNS
+                );
+                SurfaceBenchmarkRunner.BenchmarkRun nyfRun = SurfaceBenchmarkRunner.benchmark(
+                        new NyfSurfacePathFinder(),
+                        levelWorld,
+                        placement.startPos(),
+                        placement.goalPos(),
+                        DEFAULT_WARMUP_RUNS,
+                        DEFAULT_MEASURED_RUNS
+                );
+
+                oursObservations.add(SurfaceBenchmarkStats.Observation.from(
+                        scenario.name(),
+                        scenario.category(),
+                        SurfaceBenchmarkRunner.summarize("ours", truth, oursRun)
+                ));
+                nyfObservations.add(SurfaceBenchmarkStats.Observation.from(
+                        scenario.name(),
+                        scenario.category(),
+                        SurfaceBenchmarkRunner.summarize("nyf", truth, nyfRun)
+                ));
+            }
+
+            if ((i + 1) % 16 == 0 || i + 1 == scenarios.size()) {
+                int completed = i + 1;
+                source.sendSuccess(() -> Component.literal("Surface benchmark progress: " + completed + "/" + scenarios.size()), false);
+            }
+        }
+
+        SurfaceBenchmarkStats.Summary oursSummary = SurfaceBenchmarkStats.summarize("ours", oursObservations);
+        SurfaceBenchmarkStats.Summary nyfSummary = SurfaceBenchmarkStats.summarize("nyf", nyfObservations);
+        Path reportPath = writeBenchmarkReport(seed, scenarios.size(), oursSummary, nyfSummary);
+
+        source.sendSuccess(() -> Component.literal(SurfaceBenchmarkStats.formatSummary(oursSummary)), false);
+        source.sendSuccess(() -> Component.literal(SurfaceBenchmarkStats.formatSummary(nyfSummary)), false);
+        source.sendSuccess(() -> Component.literal("Detailed report written to " + reportPath), false);
+        return 1;
+    }
+
+    private static Path writeBenchmarkReport(long seed, int scenarioCount, SurfaceBenchmarkStats.Summary oursSummary, SurfaceBenchmarkStats.Summary nyfSummary) {
+        return SurfaceBenchmarkReportWriter.writeReport(
+                Path.of("logs"),
+                "surface-path-benchmark",
+                seed,
+                scenarioCount,
+                List.of(oursSummary, nyfSummary)
+        );
     }
 }
