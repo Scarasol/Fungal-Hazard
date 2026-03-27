@@ -5,6 +5,7 @@ import com.scarasol.fungalhazard.command.SurfacePathDebugCommand;
 import com.scarasol.fungalhazard.api.IFungalContainer;
 import com.scarasol.fungalhazard.configuration.CommonConfig;
 import com.scarasol.fungalhazard.entity.ai.surface.debug.SurfacePathPreviewManager;
+import com.scarasol.fungalhazard.entity.ai.surface.debug.SurfaceExecutionSimulationManager;
 import com.scarasol.fungalhazard.entity.ai.fsm.FungalZombieStates;
 import com.scarasol.fungalhazard.entity.arachnid.LurkerEntity;
 import com.scarasol.fungalhazard.entity.humanoid.AbstractHumanoidFungalZombie;
@@ -56,6 +57,7 @@ public class EventHandler {
     public static void serverTick(TickEvent.ServerTickEvent event) {
         if (event.phase == TickEvent.Phase.END) {
             SurfacePathPreviewManager.tick(event.getServer());
+            SurfaceExecutionSimulationManager.tick(event.getServer());
         }
     }
 

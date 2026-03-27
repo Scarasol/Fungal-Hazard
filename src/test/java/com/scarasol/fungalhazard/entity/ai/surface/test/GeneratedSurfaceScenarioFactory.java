@@ -1,5 +1,7 @@
 package com.scarasol.fungalhazard.entity.ai.surface.test;
 
+import com.scarasol.fungalhazard.entity.ai.surface.execution.test.ExecutionCapabilityTier;
+import com.scarasol.fungalhazard.entity.ai.surface.execution.test.ExecutionScenarioFamily;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 
@@ -32,6 +34,8 @@ public final class GeneratedSurfaceScenarioFactory {
 
                     scenarios.add(new SurfacePathScenario(
                             "floor_to_wall_" + floorLength + "_" + wallHeight + "_" + width,
+                            ExecutionScenarioFamily.FLOOR_TO_WALL,
+                            ExecutionCapabilityTier.V1_FOUNDATION,
                             world,
                             new BlockPos(1, 1, width / 2),
                             Direction.DOWN,
@@ -59,6 +63,8 @@ public final class GeneratedSurfaceScenarioFactory {
 
                     scenarios.add(new SurfacePathScenario(
                             "floor_wall_ceiling_" + floorLength + "_" + wallHeight + "_" + width,
+                            ExecutionScenarioFamily.FLOOR_WALL_CEILING,
+                            ExecutionCapabilityTier.V1_FOUNDATION,
                             world,
                             new BlockPos(1, 1, width / 2),
                             Direction.DOWN,
@@ -83,6 +89,8 @@ public final class GeneratedSurfaceScenarioFactory {
 
                 scenarios.add(new SurfacePathScenario(
                         "wall_traverse_" + wallHeight + "_" + wallLength,
+                        ExecutionScenarioFamily.WALL_TRAVERSE,
+                        ExecutionCapabilityTier.V1_FOUNDATION,
                         world,
                         new BlockPos(1, 1, 1),
                         Direction.WEST,
@@ -109,10 +117,12 @@ public final class GeneratedSurfaceScenarioFactory {
 
                     scenarios.add(new SurfacePathScenario(
                             "inner_corner_" + floorSize + "_" + wallHeight + "_" + corner,
+                            ExecutionScenarioFamily.INNER_CORNER,
+                            ExecutionCapabilityTier.V2_ENHANCED,
                             world,
                             new BlockPos(1, 1, 1),
                             Direction.DOWN,
-                            new BlockPos(Math.min(floorSize - 1, corner + 1), Math.max(1, wallHeight - 1), Math.min(floorSize - 1, corner + 1)),
+                            new BlockPos(Math.min(floorSize, corner + 1), Math.max(1, wallHeight - 1), Math.min(floorSize, corner + 1)),
                             Direction.NORTH,
                             floorSize + wallHeight - 2,
                             true

@@ -1,8 +1,10 @@
 package com.scarasol.fungalhazard.command;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.LongArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.scarasol.fungalhazard.entity.ai.surface.LevelSurfaceWorldView;
 import com.scarasol.fungalhazard.entity.ai.surface.SurfaceAStarPathFinder;
 import com.scarasol.fungalhazard.entity.ai.surface.SurfacePathNode;
@@ -16,6 +18,10 @@ import com.scarasol.fungalhazard.entity.ai.surface.benchmark.SurfaceScenarioMate
 import com.scarasol.fungalhazard.entity.ai.surface.benchmark.SurfaceSyntheticScenario;
 import com.scarasol.fungalhazard.entity.ai.surface.benchmark.SurfaceSyntheticScenarioFactory;
 import com.scarasol.fungalhazard.entity.ai.surface.benchmark.SurfaceTruthOracle;
+import com.scarasol.fungalhazard.entity.ai.surface.casefile.SurfaceExecutionCaseStore;
+import com.scarasol.fungalhazard.entity.ai.surface.debug.SurfaceExecutionSimulationManager;
+import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfaceTraversalBody;
+import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelExecutionBodyProfiles;
 import com.scarasol.fungalhazard.entity.ai.surface.reference.nyf.NyfSurfacePathFinder;
 import com.scarasol.fungalhazard.entity.ai.surface.debug.SurfacePathPreviewExecutor;
 import com.scarasol.fungalhazard.entity.ai.surface.debug.SurfacePathPreviewStyle;
@@ -43,30 +49,54 @@ public final class SurfacePathDebugCommand {
     }
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(Commands.literal("fh")
-                .requires(source -> source.hasPermission(2))
-                .then(Commands.literal("path_test")
-                        .then(Commands.argument("pos1", BlockPosArgument.blockPos())
-                                .then(Commands.argument("pos2", BlockPosArgument.blockPos())
-                                        .executes(context -> execute(
-                                                context.getSource(),
-                                                BlockPosArgument.getLoadedBlockPos(context, "pos1"),
-                                                BlockPosArgument.getLoadedBlockPos(context, "pos2")
-                                        )))))
-                .then(Commands.literal("path_benchmark")
-                        .executes(context -> runBenchmark(context.getSource(), DEFAULT_BENCHMARK_COUNT, DEFAULT_BENCHMARK_SEED))
-                        .then(Commands.argument("count", IntegerArgumentType.integer(1, 512))
-                                .executes(context -> runBenchmark(
-                                        context.getSource(),
-                                        IntegerArgumentType.getInteger(context, "count"),
-                                        DEFAULT_BENCHMARK_SEED
-                                ))
-                                .then(Commands.argument("seed", LongArgumentType.longArg())
+        dispatcher.register(
+                Commands.literal("fh")
+                        .requires(source -> source.hasPermission(2))
+                        .then(Commands.literal("path_test")
+                                .then(Commands.argument("pos1", BlockPosArgument.blockPos())
+                                        .then(Commands.argument("pos2", BlockPosArgument.blockPos())
+                                                .executes(context -> execute(
+                                                        context.getSource(),
+                                                        BlockPosArgument.getLoadedBlockPos(context, "pos1"),
+                                                        BlockPosArgument.getLoadedBlockPos(context, "pos2")
+                                                )))))
+                        .then(Commands.literal("path_benchmark")
+                                .executes(context -> runBenchmark(context.getSource(), DEFAULT_BENCHMARK_COUNT, DEFAULT_BENCHMARK_SEED))
+                                .then(Commands.argument("count", IntegerArgumentType.integer(1, 512))
                                         .executes(context -> runBenchmark(
                                                 context.getSource(),
                                                 IntegerArgumentType.getInteger(context, "count"),
-                                                LongArgumentType.getLong(context, "seed")
-                                        ))))));
+                                                DEFAULT_BENCHMARK_SEED
+                                        ))
+                                        .then(Commands.argument("seed", LongArgumentType.longArg())
+                                                .executes(context -> runBenchmark(
+                                                        context.getSource(),
+                                                        IntegerArgumentType.getInteger(context, "count"),
+                                                        LongArgumentType.getLong(context, "seed")
+                                                )))))
+                        .then(Commands.literal("execute")
+                                .then(Commands.argument("pos1", BlockPosArgument.blockPos())
+                                        .then(Commands.argument("pos2", BlockPosArgument.blockPos())
+                                                .then(Commands.argument("speed", DoubleArgumentType.doubleArg(0.01D, 5.0D))
+                                                        .then(Commands.argument("box", StringArgumentType.word())
+                                                                .executes(context -> executeSimulation(
+                                                                        context.getSource(),
+                                                                        BlockPosArgument.getLoadedBlockPos(context, "pos1"),
+                                                                        BlockPosArgument.getLoadedBlockPos(context, "pos2"),
+                                                                        DoubleArgumentType.getDouble(context, "speed"),
+                                                                        StringArgumentType.getString(context, "box")
+                                                                )))))))
+                        .then(Commands.literal("case")
+                                .then(Commands.argument("pos1", BlockPosArgument.blockPos())
+                                        .then(Commands.argument("pos2", BlockPosArgument.blockPos())
+                                                .then(Commands.argument("name", StringArgumentType.string())
+                                                        .executes(context -> exportCase(
+                                                                context.getSource(),
+                                                                BlockPosArgument.getLoadedBlockPos(context, "pos1"),
+                                                                BlockPosArgument.getLoadedBlockPos(context, "pos2"),
+                                                                StringArgumentType.getString(context, "name")
+                                                        ))))))
+        );
     }
 
     private static int execute(CommandSourceStack source, BlockPos from, BlockPos to) {
@@ -236,6 +266,70 @@ public final class SurfacePathDebugCommand {
         source.sendSuccess(() -> Component.literal(SurfaceBenchmarkStats.formatSummary(nyfSummary)), false);
         source.sendSuccess(() -> Component.literal("Detailed report written to " + reportPath), false);
         return 1;
+    }
+
+    private static int executeSimulation(CommandSourceStack source,
+                                         BlockPos from,
+                                         BlockPos to,
+                                         double speed,
+                                         String boxSpec) {
+        try {
+            SurfaceTraversalBody body = parseBody(boxSpec);
+            SurfaceExecutionSimulationManager.StartResult result = SurfaceExecutionSimulationManager.start(
+                    source.getLevel(),
+                    source.getEntity() == null ? null : source.getEntity().getUUID(),
+                    from,
+                    to,
+                    speed,
+                    body
+            );
+            if (!result.success()) {
+                source.sendFailure(Component.literal(result.message()));
+                return 0;
+            }
+            source.sendSuccess(() -> Component.literal(result.message()), false);
+            return 1;
+        } catch (IllegalArgumentException exception) {
+            source.sendFailure(Component.literal(exception.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int exportCase(CommandSourceStack source, BlockPos pos1, BlockPos pos2, String name) {
+        try {
+            Path path = SurfaceExecutionCaseStore.export(source.getLevel(), pos1, pos2, name);
+            source.sendSuccess(() -> Component.literal("已导出 case 到 " + path), false);
+            return 1;
+        } catch (RuntimeException exception) {
+            source.sendFailure(Component.literal("导出 case 失败: " + exception.getMessage()));
+            return 0;
+        }
+    }
+
+    private static SurfaceTraversalBody parseBody(String rawBox) {
+        String normalized = rawBox.trim().toLowerCase();
+        return switch (normalized) {
+            case "small" -> TopLevelExecutionBodyProfiles.SMALL;
+            case "default" -> TopLevelExecutionBodyProfiles.DEFAULT;
+            case "large" -> TopLevelExecutionBodyProfiles.LARGE;
+            default -> parseNumericBody(normalized);
+        };
+    }
+
+    private static SurfaceTraversalBody parseNumericBody(String rawBox) {
+        String normalized = rawBox.replace(',', 'x');
+        String[] parts = normalized.split("x");
+        if (parts.length != 2) {
+            throw new IllegalArgumentException("box 参数格式应为 widthxheight，例如 1.4x0.9，或使用 small/default/large");
+        }
+
+        try {
+            double width = Double.parseDouble(parts[0]);
+            double height = Double.parseDouble(parts[1]);
+            return new SurfaceTraversalBody(width, height);
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("无法解析 box 参数: " + rawBox, exception);
+        }
     }
 
     private static Path writeBenchmarkReport(long seed, int scenarioCount, SurfaceBenchmarkStats.Summary oursSummary, SurfaceBenchmarkStats.Summary nyfSummary) {

@@ -2,6 +2,8 @@ package com.scarasol.fungalhazard.entity.ai.surface.benchmark;
 
 import com.scarasol.fungalhazard.entity.ai.surface.SurfaceWorldView;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.Collections;
 import java.util.HashSet;
@@ -20,8 +22,8 @@ public class VoxelSurfaceWorldView implements SurfaceWorldView {
     }
 
     @Override
-    public boolean isSolid(BlockPos pos) {
-        return solidBlocks.contains(pos);
+    public VoxelShape collisionShape(BlockPos pos) {
+        return solidBlocks.contains(pos) ? Shapes.block() : Shapes.empty();
     }
 
     public Set<BlockPos> solidBlocks() {

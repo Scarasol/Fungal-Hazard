@@ -18,6 +18,7 @@ public class SurfaceAStarPathFinder implements SurfacePathFinder {
 
     private static final float SIDE_SWITCH_COST = 0.15f;
     private static final float CORNER_TRANSITION_COST = 1.05f;
+    private static final float SAME_SIDE_STEP_COST = 1.15f;
     private static final int MAX_EXPANSIONS = 4096;
 
     @Override
@@ -76,9 +77,14 @@ public class SurfaceAStarPathFinder implements SurfacePathFinder {
         List<SearchEdge> neighbors = new ArrayList<>();
 
         for (Direction direction : SurfacePathSupport.tangentialDirections(current.side())) {
-            BlockPos nextPos = current.pos().relative(direction);
-            if (SurfacePathSupport.supportsSide(world, nextPos, current.side())) {
-                neighbors.add(new SearchEdge(new SearchState(nextPos, current.side()), 1.0f));
+            addSameSideNeighbor(world, neighbors, current, current.pos().relative(direction), 1.0f);
+            if (current.side() == Direction.DOWN || current.side() == Direction.UP) {
+                addSameSideNeighbor(world, neighbors, current, current.pos().relative(direction).relative(current.side().getOpposite()), SAME_SIDE_STEP_COST);
+                addSameSideNeighbor(world, neighbors, current, current.pos().relative(direction).relative(current.side()), SAME_SIDE_STEP_COST);
+                addThinPanelBypassNeighbors(world, neighbors, current, direction);
+            } else if (direction.getAxis() == Direction.Axis.Y) {
+                addSameSideNeighbor(world, neighbors, current, current.pos().relative(direction).relative(current.side().getOpposite()), SAME_SIDE_STEP_COST);
+                addSameSideNeighbor(world, neighbors, current, current.pos().relative(direction).relative(current.side()), SAME_SIDE_STEP_COST);
             }
         }
 
@@ -92,6 +98,56 @@ public class SurfaceAStarPathFinder implements SurfacePathFinder {
         neighbors.addAll(collectSurfaceTransitions(world, current));
 
         return neighbors;
+    }
+
+    private static void addSameSideNeighbor(SurfaceWorldView world,
+                                            List<SearchEdge> neighbors,
+                                            SearchState current,
+                                            BlockPos nextPos,
+                                            float cost) {
+        if (SurfacePathSupport.supportsSide(world, nextPos, current.side())) {
+            SearchState target = new SearchState(nextPos, current.side());
+            for (SearchEdge existing : neighbors) {
+                if (existing.target().equals(target)) {
+                    return;
+                }
+            }
+            neighbors.add(new SearchEdge(target, cost));
+        }
+    }
+
+    private static void addThinPanelBypassNeighbors(SurfaceWorldView world,
+                                                    List<SearchEdge> neighbors,
+                                                    SearchState current,
+                                                    Direction direction) {
+        if (current.side() != Direction.DOWN) {
+            return;
+        }
+
+        BlockPos intervening = current.pos().relative(direction);
+        if (!SurfaceShapeGeometry.isTraversableThinOccupant(world.collisionShape(intervening))) {
+            return;
+        }
+
+        BlockPos cursor = intervening;
+        for (int travel = 2; travel <= 3; travel++) {
+            cursor = cursor.relative(direction);
+            if (!SurfacePathSupport.supportsSide(world, cursor, current.side())) {
+                break;
+            }
+
+            SearchState target = new SearchState(cursor, current.side());
+            boolean duplicate = false;
+            for (SearchEdge existing : neighbors) {
+                if (existing.target().equals(target)) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate) {
+                neighbors.add(new SearchEdge(target, (travel - 1) + 0.35f));
+            }
+        }
     }
 
     private static List<SearchEdge> collectSurfaceTransitions(SurfaceWorldView world, SearchState current) {

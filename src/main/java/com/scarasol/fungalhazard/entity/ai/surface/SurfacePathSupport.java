@@ -14,13 +14,13 @@ public final class SurfacePathSupport {
 
     public static EnumSet<Direction> getSupportedSides(SurfaceWorldView world, BlockPos pos) {
         EnumSet<Direction> sides = EnumSet.noneOf(Direction.class);
-        if (!world.isEmpty(pos)) {
+        if (!world.isTraversableSpace(pos)) {
             return sides;
         }
 
         for (Direction side : Direction.values()) {
             BlockPos supportPos = pos.relative(side);
-            if (world.isClimbable(supportPos)) {
+            if (SurfaceShapeGeometry.supportsAttachmentFace(world, supportPos, side)) {
                 sides.add(side);
             }
         }
@@ -28,7 +28,7 @@ public final class SurfacePathSupport {
     }
 
     public static boolean supportsSide(SurfaceWorldView world, BlockPos pos, Direction side) {
-        return world.isEmpty(pos) && world.isClimbable(pos.relative(side));
+        return world.isTraversableSpace(pos) && SurfaceShapeGeometry.supportsAttachmentFace(world, pos.relative(side), side);
     }
 
     public static List<Direction> tangentialDirections(Direction side) {

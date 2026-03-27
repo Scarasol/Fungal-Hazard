@@ -1,5 +1,7 @@
 package com.scarasol.fungalhazard.entity.ai.surface;
 
+import com.scarasol.fungalhazard.entity.ai.surface.execution.test.ExecutionCapabilityTier;
+import com.scarasol.fungalhazard.entity.ai.surface.execution.test.ExecutionScenarioFamily;
 import com.scarasol.fungalhazard.entity.ai.surface.reference.inspired.NyfInspiredSurfacePathFinder;
 import com.scarasol.fungalhazard.entity.ai.surface.test.GridWorldView;
 import com.scarasol.fungalhazard.entity.ai.surface.test.SurfacePathScenario;
@@ -22,6 +24,8 @@ class SurfacePathFinderTest {
     void floorToWallCornerScenarioMatchesReferenceShape() {
         SurfacePathScenario scenario = new SurfacePathScenario(
                 "floor_to_wall_corner",
+                ExecutionScenarioFamily.FLOOR_TO_WALL,
+                ExecutionCapabilityTier.V1_FOUNDATION,
                 GridWorldView.builder()
                         .fill(0, 0, 0, 4, 0, 2)
                         .fill(4, 1, 0, 4, 4, 2)
@@ -41,6 +45,8 @@ class SurfacePathFinderTest {
     void floorWallCeilingScenarioReachesTargetWithSideChanges() {
         SurfacePathScenario scenario = new SurfacePathScenario(
                 "floor_wall_ceiling",
+                ExecutionScenarioFamily.FLOOR_WALL_CEILING,
+                ExecutionCapabilityTier.V1_FOUNDATION,
                 GridWorldView.builder()
                         .fill(0, 0, 0, 4, 0, 2)
                         .fill(4, 1, 0, 4, 3, 2)
@@ -61,6 +67,8 @@ class SurfacePathFinderTest {
     void wallTraverseScenarioStaysOnWall() {
         SurfacePathScenario scenario = new SurfacePathScenario(
                 "wall_traverse",
+                ExecutionScenarioFamily.WALL_TRAVERSE,
+                ExecutionCapabilityTier.V1_FOUNDATION,
                 GridWorldView.builder()
                         .fill(0, 0, 0, 0, 4, 4)
                         .build(),
@@ -79,6 +87,8 @@ class SurfacePathFinderTest {
     void innerCornerScenarioFindsConcaveTurn() {
         SurfacePathScenario scenario = new SurfacePathScenario(
                 "inner_corner",
+                ExecutionScenarioFamily.INNER_CORNER,
+                ExecutionCapabilityTier.V2_ENHANCED,
                 GridWorldView.builder()
                         .fill(0, 0, 0, 4, 0, 4)
                         .fill(2, 1, 0, 2, 3, 2)

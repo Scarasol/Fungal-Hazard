@@ -1,0 +1,207 @@
+package com.scarasol.fungalhazard.entity.ai.surface.execution.framework;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.Iterator;
+import java.util.Map;
+
+public final class TopLevelExecutionReportWriter {
+
+    private TopLevelExecutionReportWriter() {
+    }
+
+    public static Path writeReport(Path outputDirectory, String name, TopLevelExecutionComparisonReport report) {
+        try {
+            Files.createDirectories(outputDirectory);
+            Path path = outputDirectory.resolve(sanitize(name) + ".json");
+            Files.writeString(path, reportJson(report), StandardCharsets.UTF_8);
+            return path.toAbsolutePath();
+        } catch (IOException exception) {
+            throw new IllegalStateException("Failed to write top-level execution report", exception);
+        }
+    }
+
+    private static String reportJson(TopLevelExecutionComparisonReport report) {
+        StringBuilder builder = new StringBuilder();
+        builder.append("{\n");
+        field(builder, 1, "kind", "top-level-execution-comparison", true);
+        field(builder, 1, "generatedAt", Instant.now().toString(), true);
+        builder.append(indent(1)).append("\"profile\": {\n");
+        field(builder, 2, "name", report.profile().name(), true);
+        field(builder, 2, "tier", report.profile().tier().name(), false);
+        builder.append(indent(1)).append("},\n");
+        builder.append(indent(1)).append("\"scope\": {\n");
+        field(builder, 2, "bodyProfile", report.bodyProfile(), true);
+        field(builder, 2, "speedProfile", report.speedProfile(), true);
+        numberField(builder, 2, "stepDistancePerTick", report.stepDistancePerTick(), false);
+        builder.append(indent(1)).append("},\n");
+        builder.append(indent(1)).append("\"scenarios\": [\n");
+        Iterator<TopLevelExecutionScenario> scenarioIterator = report.scenarios().iterator();
+        while (scenarioIterator.hasNext()) {
+            TopLevelExecutionScenario scenario = scenarioIterator.next();
+            builder.append(indent(2)).append("{\n");
+            field(builder, 3, "name", scenario.name(), true);
+            field(builder, 3, "family", scenario.family().name(), true);
+            field(builder, 3, "minimumTier", scenario.minimumTier().name(), true);
+            booleanField(builder, 3, "requiresGameTest", scenario.requiresGameTest(), true);
+            field(builder, 3, "sourceKey", scenario.sourceKey(), true);
+            field(builder, 3, "description", scenario.description(), true);
+            stringArrayField(builder, 3, "requiredMetrics", scenario.requiredMetrics().stream().map(Enum::name).toList(), false);
+            builder.append(indent(2)).append("}");
+            if (scenarioIterator.hasNext()) {
+                builder.append(',');
+            }
+            builder.append('\n');
+        }
+        builder.append(indent(1)).append("],\n");
+        builder.append(indent(1)).append("\"summaries\": [\n");
+        Iterator<Map.Entry<TopLevelImplementationId, TopLevelExecutionComparisonReport.ImplementationSummary>> summaryIterator = report.implementationSummaries().entrySet().iterator();
+        while (summaryIterator.hasNext()) {
+            Map.Entry<TopLevelImplementationId, TopLevelExecutionComparisonReport.ImplementationSummary> entry = summaryIterator.next();
+            TopLevelExecutionComparisonReport.ImplementationSummary summary = entry.getValue();
+            builder.append(indent(2)).append("{\n");
+            field(builder, 3, "implementation", entry.getKey().name(), true);
+            numberField(builder, 3, "totalObservations", summary.totalObservations(), true);
+            numberField(builder, 3, "completedObservations", summary.completedObservations(), true);
+            numberField(builder, 3, "passedObservations", summary.passedObservations(), true);
+            numberField(builder, 3, "correctObservations", summary.correctObservations(), true);
+            numberField(builder, 3, "passRate", summary.passRate(), true);
+            numberField(builder, 3, "correctnessRate", summary.correctnessRate(), true);
+            numberField(builder, 3, "averageTicks", summary.averageTicks(), true);
+            numberField(builder, 3, "averageStepLength", summary.averageStepLength(), true);
+            numberField(builder, 3, "averageRuntimeMillis", summary.averageRuntimeMillis(), false);
+            builder.append(indent(2)).append("}");
+            if (summaryIterator.hasNext()) {
+                builder.append(',');
+            }
+            builder.append('\n');
+        }
+        builder.append(indent(1)).append("],\n");
+        builder.append(indent(1)).append("\"observations\": [\n");
+        Iterator<TopLevelExecutionObservation> observationIterator = report.observations().iterator();
+        while (observationIterator.hasNext()) {
+            TopLevelExecutionObservation observation = observationIterator.next();
+            builder.append(indent(2)).append("{\n");
+            field(builder, 3, "implementation", observation.implementation().name(), true);
+            field(builder, 3, "profileName", observation.profileName(), true);
+            field(builder, 3, "bodyProfile", observation.bodyProfile(), true);
+            field(builder, 3, "speedProfile", observation.speedProfile(), true);
+            numberField(builder, 3, "stepDistancePerTick", observation.stepDistancePerTick(), true);
+            field(builder, 3, "scenarioName", observation.scenarioName(), true);
+            field(builder, 3, "status", observation.status().name(), true);
+            booleanField(builder, 3, "success", observation.success(), true);
+            booleanField(builder, 3, "correct", observation.correct(), true);
+            numberField(builder, 3, "runtimeNanos", observation.runtimeNanos(), true);
+            numberField(builder, 3, "tickCount", observation.tickCount(), true);
+            numberField(builder, 3, "pathNodeCount", observation.pathNodeCount(), true);
+            numberField(builder, 3, "stepCount", observation.stepCount(), true);
+            numberField(builder, 3, "averageStepLength", observation.averageStepLength(), true);
+            numberField(builder, 3, "pauseTicks", observation.pauseTicks(), true);
+            numberField(builder, 3, "maxPauseStreak", observation.maxPauseStreak(), true);
+            numberField(builder, 3, "recoveryCount", observation.recoveryCount(), true);
+            numberField(builder, 3, "replanCount", observation.replanCount(), true);
+            field(builder, 3, "message", observation.message(), true);
+            builder.append(indent(3)).append("\"diagnostics\": {\n");
+            field(builder, 4, "pathSource", observation.diagnostics().pathSource().name(), true);
+            field(builder, 4, "resolvedPathSignature", observation.diagnostics().resolvedPathSignature(), true);
+            numberField(builder, 4, "resolvedPathNodeCount", observation.diagnostics().resolvedPathNodeCount(), true);
+            booleanField(builder, 4, "resolvedPathExecutable", observation.diagnostics().resolvedPathExecutable(), true);
+            field(builder, 4, "resolvedPathExecutionMessage", observation.diagnostics().resolvedPathExecutionMessage(), true);
+            booleanField(builder, 4, "referencePathAvailable", observation.diagnostics().referencePathAvailable(), true);
+            field(builder, 4, "referencePathSignature", observation.diagnostics().referencePathSignature(), true);
+            numberField(builder, 4, "referencePathNodeCount", observation.diagnostics().referencePathNodeCount(), true);
+            booleanField(builder, 4, "referencePathExecutable", observation.diagnostics().referencePathExecutable(), true);
+            field(builder, 4, "referencePathExecutionMessage", observation.diagnostics().referencePathExecutionMessage(), true);
+            booleanField(builder, 4, "resolvedPathMatchesReference", observation.diagnostics().resolvedPathMatchesReference(), false);
+            builder.append(indent(3)).append("}\n");
+            builder.append(indent(2)).append("}");
+            if (observationIterator.hasNext()) {
+                builder.append(',');
+            }
+            builder.append('\n');
+        }
+        builder.append(indent(1)).append("]\n");
+        builder.append("}\n");
+        return builder.toString();
+    }
+
+    private static void stringArrayField(StringBuilder builder, int indentLevel, String name, Iterable<String> values, boolean trailingComma) {
+        builder.append(indent(indentLevel)).append('"').append(name).append("\": [\n");
+        Iterator<String> iterator = values.iterator();
+        while (iterator.hasNext()) {
+            builder.append(indent(indentLevel + 1)).append('"').append(escape(iterator.next())).append('"');
+            if (iterator.hasNext()) {
+                builder.append(',');
+            }
+            builder.append('\n');
+        }
+        builder.append(indent(indentLevel)).append(']');
+        if (trailingComma) {
+            builder.append(',');
+        }
+        builder.append('\n');
+    }
+
+    private static void field(StringBuilder builder, int indentLevel, String name, String value, boolean trailingComma) {
+        builder.append(indent(indentLevel))
+                .append('"').append(name).append("\": ")
+                .append('"').append(escape(value)).append('"');
+        if (trailingComma) {
+            builder.append(',');
+        }
+        builder.append('\n');
+    }
+
+    private static void numberField(StringBuilder builder, int indentLevel, String name, double value, boolean trailingComma) {
+        builder.append(indent(indentLevel))
+                .append('"').append(name).append("\": ")
+                .append(Double.toString(value));
+        if (trailingComma) {
+            builder.append(',');
+        }
+        builder.append('\n');
+    }
+
+    private static void numberField(StringBuilder builder, int indentLevel, String name, long value, boolean trailingComma) {
+        builder.append(indent(indentLevel))
+                .append('"').append(name).append("\": ")
+                .append(value);
+        if (trailingComma) {
+            builder.append(',');
+        }
+        builder.append('\n');
+    }
+
+    private static void booleanField(StringBuilder builder, int indentLevel, String name, boolean value, boolean trailingComma) {
+        builder.append(indent(indentLevel))
+                .append('"').append(name).append("\": ")
+                .append(value);
+        if (trailingComma) {
+            builder.append(',');
+        }
+        builder.append('\n');
+    }
+
+    private static String sanitize(String value) {
+        return value.replaceAll("[^a-zA-Z0-9._-]+", "-");
+    }
+
+    private static String indent(int level) {
+        return "  ".repeat(level);
+    }
+
+    private static String escape(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\r", "\\r")
+                .replace("\n", "\\n")
+                .replace("\t", "\\t");
+    }
+}
