@@ -6,4 +6,5 @@ package com.scarasol.fungalhazard.api;
 public interface IPatrolLeader {
 
     boolean canBeLeader();
+
 }

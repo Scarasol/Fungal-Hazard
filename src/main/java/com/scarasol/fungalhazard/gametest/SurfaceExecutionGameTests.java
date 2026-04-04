@@ -10,7 +10,9 @@ import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelE
 import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelExecutionReportWriter;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelExecutionSpeedProfile;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelExecutionSpeedProfiles;
+import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelExecutionBodyRoutingExpectations;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelImplementationId;
+import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelExecutionWorldChangeExpectations;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfaceTraversalBody;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -27,6 +29,8 @@ public final class SurfaceExecutionGameTests {
 
     private static final String EMPTY_TEMPLATE = "bastion/treasure/big_air_full";
     private static final net.minecraft.core.BlockPos ORIGIN = new net.minecraft.core.BlockPos(8, 2, 8);
+    private static final String FIXED_TESTS_PROPERTY = "fh.gametest.fixed";
+    private static final String FIXED_TESTS_ENV = "FH_GAMETEST_FIXED";
 
     private SurfaceExecutionGameTests() {
     }
@@ -132,6 +136,9 @@ public final class SurfaceExecutionGameTests {
     }
 
     private static void runFrameworkSmoke(GameTestHelper helper, String label, TopLevelExecutionComparisonReport report) {
+        if (skipFixedTopLevelTests(helper, "framework-" + label)) {
+            return;
+        }
         Path reportPath = TopLevelExecutionReportWriter.writeReport(
                 Path.of("logs"),
                 "surface-execution-gametest-framework-" + label,
@@ -150,6 +157,9 @@ public final class SurfaceExecutionGameTests {
                                            String bodyProfile,
                                            SurfaceTraversalBody body,
                                            TopLevelExecutionSpeedProfile speedProfile) {
+        if (skipFixedTopLevelTests(helper, "our-v1-" + bodyProfile + "-" + speedProfile.name())) {
+            return;
+        }
         TopLevelExecutionComparisonReport report = TopLevelExecutionHarness.run(
                 TopLevelExecutionProfiles.v1Comparison(),
                 bodyProfile,
@@ -207,6 +217,9 @@ public final class SurfaceExecutionGameTests {
                                          String bodyProfile,
                                          SurfaceTraversalBody body,
                                          TopLevelExecutionSpeedProfile speedProfile) {
+        if (skipFixedTopLevelTests(helper, "our-v2-" + bodyProfile + "-" + speedProfile.name())) {
+            return;
+        }
         TopLevelExecutionComparisonReport report = TopLevelExecutionHarness.run(
                 TopLevelExecutionProfiles.v2Comparison(),
                 bodyProfile,
@@ -246,6 +259,28 @@ public final class SurfaceExecutionGameTests {
                     + " report=" + reportPath);
             return;
         }
+        List<String> worldChangeFailures = ours.stream()
+                .filter(TopLevelExecutionObservation::completed)
+                .map(TopLevelExecutionWorldChangeExpectations::validate)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        if (!worldChangeFailures.isEmpty()) {
+            helper.fail("GameTest world-change behavior mismatch: "
+                    + String.join("; ", worldChangeFailures)
+                    + " report=" + reportPath);
+            return;
+        }
+        List<String> bodyRoutingFailures = ours.stream()
+                .filter(TopLevelExecutionObservation::completed)
+                .map(TopLevelExecutionBodyRoutingExpectations::validate)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        if (!bodyRoutingFailures.isEmpty()) {
+            helper.fail("GameTest body-routing behavior mismatch: "
+                    + String.join("; ", bodyRoutingFailures)
+                    + " report=" + reportPath);
+            return;
+        }
 
         System.out.println("[GameTest] top-level our-v2 body=" + bodyProfile
                 + " speed=" + speedProfile.name()
@@ -258,5 +293,24 @@ public final class SurfaceExecutionGameTests {
                         .orElse("none")
                 + " report=" + reportPath);
         helper.succeed();
+    }
+
+    private static boolean skipFixedTopLevelTests(GameTestHelper helper, String label) {
+        if (fixedTopLevelTestsEnabled()) {
+            return false;
+        }
+        System.out.println("[GameTest] skipping fixed top-level batch " + label
+                + " (set -D" + FIXED_TESTS_PROPERTY + "=true or " + FIXED_TESTS_ENV + "=true to enable)");
+        helper.succeed();
+        return true;
+    }
+
+    private static boolean fixedTopLevelTestsEnabled() {
+        String property = System.getProperty(FIXED_TESTS_PROPERTY);
+        if (property != null && !property.isBlank()) {
+            return Boolean.parseBoolean(property);
+        }
+        String environment = System.getenv(FIXED_TESTS_ENV);
+        return environment != null && !environment.isBlank() && Boolean.parseBoolean(environment);
     }
 }

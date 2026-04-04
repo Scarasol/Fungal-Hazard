@@ -9,6 +9,7 @@ import com.scarasol.fungalhazard.entity.ai.surface.SurfaceShapeGeometry;
 import com.scarasol.fungalhazard.entity.ai.surface.SurfaceWorldView;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -60,6 +61,7 @@ public class SurfacePathFollower {
     private double totalDistance;
     private String message = "";
     private @Nullable String pendingInvalidationReason;
+    private boolean trustedExecutionReadyPath;
 
     public SurfacePathFollower() {
         this(new LocalTransitionResolver(), new SurfaceEdgeValidator(), new TargetPointResolver(), SurfacePathFollowerConfig.v1Default());
@@ -108,6 +110,7 @@ public class SurfacePathFollower {
         this.fallbackPlan = null;
         this.pendingInvalidationReason = null;
         this.recoveryAttemptsOnEdge = 0;
+        this.trustedExecutionReadyPath = false;
 
         if (path.isEmpty()) {
             fail("path is empty");
@@ -125,6 +128,7 @@ public class SurfacePathFollower {
             return;
         }
 
+        this.trustedExecutionReadyPath = isExecutionReadyPath(this.path);
         this.activePlan = resolveEdgePlan(0);
         if (this.activePlan == null) {
             fail("failed to resolve active plan for edge 0");
@@ -407,6 +411,7 @@ public class SurfacePathFollower {
             path = candidate.replacementPath();
             edgeIndex = candidate.replacementEdgeIndex();
             stableEdgeIndex = candidate.replacementEdgeIndex();
+            trustedExecutionReadyPath = isExecutionReadyPath(path);
         }
         currentPosition = candidate.startPosition();
         attachmentState = candidate.startAttachmentState();
@@ -454,13 +459,98 @@ public class SurfacePathFollower {
         if (path == null) {
             return false;
         }
+        if (trustedExecutionReadyPath) {
+            return false;
+        }
         for (int i = Math.max(0, edgeIndex + 1); i < path.size(); i++) {
             SurfacePathNode node = path.get(i);
-            if (!SurfacePathSupport.supportsSide(world, node.pos(), node.side())) {
+            if (!supportsNodeForBody(node)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean isExecutionReadyPath(List<SurfacePathNode> candidatePath) {
+        if (candidatePath == null || candidatePath.size() < 2) {
+            return false;
+        }
+        for (int i = 0; i < candidatePath.size() - 1; i++) {
+            LocalTransitionPlan candidatePlan = transitionResolver.resolve(world, body, candidatePath.get(i), candidatePath.get(i + 1));
+            if (candidatePlan == null || !edgeValidator.validate(world, body, candidatePlan).valid()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean supportsNodeForBody(SurfacePathNode node) {
+        BlockPos supportPos = node.pos().relative(node.side());
+        return SurfaceShapeGeometry.supportsAttachmentFace(world, supportPos, node.side());
+    }
+
+    private boolean isAnchorNearNode(SurfacePathNode node, Vec3 anchorPoint) {
+        BlockPos pos = node.pos();
+        double minX = pos.getX() - body.halfWidth() - 1.0E-3D;
+        double maxX = pos.getX() + 1.0D + body.halfWidth() + 1.0E-3D;
+        double minY = pos.getY() - body.halfHeight() - 0.501D;
+        double maxY = pos.getY() + 1.0D + body.halfHeight() + 1.0E-3D;
+        double minZ = pos.getZ() - body.halfWidth() - 1.0E-3D;
+        double maxZ = pos.getZ() + 1.0D + body.halfWidth() + 1.0E-3D;
+
+        if (node.side() == Direction.DOWN) {
+            minY = pos.getY() - body.halfHeight() - 1.0D - 1.0E-3D;
+        } else if (node.side() == Direction.UP) {
+            maxY = pos.getY() + 1.0D + body.halfHeight() + 1.0D + 1.0E-3D;
+        }
+
+        return anchorPoint.x >= minX && anchorPoint.x <= maxX
+                && anchorPoint.y >= minY && anchorPoint.y <= maxY
+                && anchorPoint.z >= minZ && anchorPoint.z <= maxZ;
+    }
+
+    private boolean isSmallConfinedSlabTunnelNode(SurfacePathNode node, AABB anchorBox) {
+        if (node.side() != Direction.DOWN || body.width() > 0.75D || body.height() > 0.55D) {
+            return false;
+        }
+
+        BlockPos pos = node.pos();
+        BlockPos supportPos = pos.below();
+        List<AABB> supportBoxes = SurfaceShapeGeometry.translatedBoxes(world, supportPos);
+        List<AABB> ceilingBoxes = SurfaceShapeGeometry.translatedBoxes(world, pos);
+        if (supportBoxes.size() != 1 || ceilingBoxes.size() != 1) {
+            return false;
+        }
+
+        AABB support = supportBoxes.get(0);
+        AABB ceiling = ceilingBoxes.get(0);
+        if (!isBroadHalfBlock(support, supportPos.getY(), false)
+                || !isBroadHalfBlock(ceiling, pos.getY(), true)) {
+            return false;
+        }
+
+        double floorY = support.maxY;
+        double ceilingY = ceiling.minY;
+        double epsilon = 1.0E-6D;
+        return ceilingY - floorY + epsilon >= body.height()
+                && anchorBox.minX >= pos.getX() - epsilon
+                && anchorBox.maxX <= pos.getX() + 1.0D + epsilon
+                && anchorBox.minZ >= pos.getZ() - epsilon
+                && anchorBox.maxZ <= pos.getZ() + 1.0D + epsilon
+                && anchorBox.minY >= floorY - epsilon
+                && anchorBox.maxY <= ceilingY + epsilon;
+    }
+
+    private boolean isBroadHalfBlock(AABB box, int blockY, boolean topHalf) {
+        double expectedMinY = topHalf ? blockY + 0.5D : blockY;
+        double expectedMaxY = topHalf ? blockY + 1.0D : blockY + 0.5D;
+        double epsilon = 1.0E-6D;
+        return Math.abs(box.minX - Math.floor(box.minX)) <= epsilon
+                && Math.abs(box.maxX - (Math.floor(box.minX) + 1.0D)) <= epsilon
+                && Math.abs(box.minZ - Math.floor(box.minZ)) <= epsilon
+                && Math.abs(box.maxZ - (Math.floor(box.minZ) + 1.0D)) <= epsilon
+                && Math.abs(box.minY - expectedMinY) <= epsilon
+                && Math.abs(box.maxY - expectedMaxY) <= epsilon;
     }
 
     @Nullable

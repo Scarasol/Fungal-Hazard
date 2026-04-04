@@ -23,18 +23,19 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 public final class SurfaceExecutionCaseStore {
 
     private static final int CURRENT_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final String FILE_EXTENSION = ".json";
+    private static final int UPDATE_FLAGS = Block.UPDATE_ALL;
 
     private SurfaceExecutionCaseStore() {
     }
@@ -101,18 +102,26 @@ public final class SurfaceExecutionCaseStore {
                 toRelativeAnchor(goalAnchor, min),
                 blocks
         );
+        return write(caseDirectory(), definition);
+    }
 
+    public static Path write(Path directory, SurfaceExecutionCaseDefinition definition) {
         try {
-            Files.createDirectories(caseDirectory());
-            Path target = caseDirectory().resolve(name + FILE_EXTENSION);
+            Files.createDirectories(directory);
+            String name = sanitizeName(definition.name());
+            Path target = directory.resolve(name + FILE_EXTENSION);
             Files.writeString(target, GSON.toJson(definition), StandardCharsets.UTF_8);
             return target.toAbsolutePath();
         } catch (IOException exception) {
-            throw new IllegalStateException("failed to export case " + name, exception);
+            throw new IllegalStateException("failed to write case " + definition.name(), exception);
         }
     }
 
     public static List<LoadedCase> loadAll() {
+        return loadMatching(path -> true);
+    }
+
+    public static List<LoadedCase> loadMatching(Predicate<Path> filter) {
         Path directory = caseDirectory();
         if (!Files.isDirectory(directory)) {
             return List.of();
@@ -122,6 +131,7 @@ public final class SurfaceExecutionCaseStore {
             List<LoadedCase> loaded = new ArrayList<>();
             try (var paths = Files.list(directory)) {
                 paths.filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(FILE_EXTENSION))
+                        .filter(filter)
                         .sorted()
                         .forEach(path -> loaded.add(load(path)));
             }
@@ -161,6 +171,28 @@ public final class SurfaceExecutionCaseStore {
         } catch (IOException exception) {
             throw new IllegalStateException("failed to read case " + path, exception);
         }
+    }
+
+    public static LoadedCase loadByName(String rawName) {
+        Path path = caseDirectory().resolve(sanitizeName(rawName) + FILE_EXTENSION);
+        if (!Files.exists(path)) {
+            throw new IllegalArgumentException("case file not found: " + path.toAbsolutePath());
+        }
+        return load(path);
+    }
+
+    public static PlacementResult place(ServerLevel level, LoadedCase loadedCase, BlockPos origin) {
+        for (PlacedBlock block : loadedCase.blocks()) {
+            level.setBlock(origin.offset(block.relativePos()), block.state(), UPDATE_FLAGS);
+        }
+
+        return new PlacementResult(
+                origin.offset(loadedCase.startPos()),
+                loadedCase.startSide(),
+                origin.offset(loadedCase.goalPos()),
+                loadedCase.goalSide(),
+                loadedCase.blocks().size()
+        );
     }
 
     private static Map<String, String> serializeProperties(BlockState state) {
@@ -243,6 +275,15 @@ public final class SurfaceExecutionCaseStore {
     }
 
     public record PlacedBlock(BlockPos relativePos, BlockState state) {
+    }
+
+    public record PlacementResult(
+            BlockPos startPos,
+            Direction startSide,
+            BlockPos goalPos,
+            Direction goalSide,
+            int blockCount
+    ) {
     }
 
     private record ResolvedAnchor(BlockPos pos, Direction side) {

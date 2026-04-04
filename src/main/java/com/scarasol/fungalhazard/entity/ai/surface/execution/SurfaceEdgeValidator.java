@@ -48,28 +48,61 @@ public class SurfaceEdgeValidator {
                                                  SurfaceTraversalBody body,
                                                  LocalTransitionPlan plan) {
         Vec3 current = plan.startPoint();
-        AABB startBox = body.aabbAt(current);
-        if (SurfaceShapeGeometry.collides(world, startBox)) {
-            return new ValidationResult(false, 0, FailureKind.COLLISION,
-                    "collision at " + current + " while validating segment 0");
+        boolean sampleContinuousCollision = plan.fromNode().side() == Direction.DOWN
+                && plan.toNode().side() == Direction.DOWN;
+        if (plan.fromNode().side() != plan.toNode().side()) {
+            sampleContinuousCollision = true;
         }
-
         for (int i = 0; i < plan.waypoints().size(); i++) {
             LocalWaypoint waypoint = plan.waypoints().get(i);
             Vec3 target = waypoint.target();
-            AABB targetBox = body.aabbAt(target);
-
-            if (SurfaceShapeGeometry.collides(world, targetBox)) {
-                return new ValidationResult(false, i, FailureKind.COLLISION,
-                        "collision at " + target + " while validating segment " + i);
+            if (sampleContinuousCollision) {
+                ValidationResult result = validateCollisionOnlySegment(world, body, current, target, i);
+                if (!result.valid()) {
+                    return result;
+                }
+            } else {
+                AABB startBox = body.aabbAt(current);
+                if (SurfaceShapeGeometry.collides(world, startBox)) {
+                    return new ValidationResult(false, i, FailureKind.COLLISION,
+                            "collision at " + current + " while validating segment " + i);
+                }
+                AABB targetBox = body.aabbAt(target);
+                if (SurfaceShapeGeometry.collides(world, targetBox)) {
+                    return new ValidationResult(false, i, FailureKind.COLLISION,
+                            "collision at " + target + " while validating segment " + i);
+                }
             }
 
+            AABB targetBox = body.aabbAt(target);
             if (requiresContinuousSupport(waypoint) && !hasSupport(world, targetBox, waypoint.allowedSides())) {
                 return new ValidationResult(false, i, FailureKind.ATTACHMENT_LOSS,
                         "lost support at " + target + " while validating segment " + i);
             }
 
             current = target;
+        }
+
+        return ValidationResult.success();
+    }
+
+    private ValidationResult validateCollisionOnlySegment(SurfaceWorldView world,
+                                                          SurfaceTraversalBody body,
+                                                          Vec3 from,
+                                                          Vec3 to,
+                                                          int segmentIndex) {
+        Vec3 delta = to.subtract(from);
+        double distance = delta.length();
+        int steps = Math.max(1, (int) Math.ceil(distance / sampleSpacing));
+
+        for (int i = 0; i <= steps; i++) {
+            double t = (double) i / steps;
+            Vec3 point = from.lerp(to, t);
+            AABB box = body.aabbAt(point);
+            if (SurfaceShapeGeometry.collides(world, box)) {
+                return new ValidationResult(false, segmentIndex, FailureKind.COLLISION,
+                        "collision at " + point + " while validating segment " + segmentIndex);
+            }
         }
 
         return ValidationResult.success();

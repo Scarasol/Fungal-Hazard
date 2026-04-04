@@ -87,6 +87,14 @@ public final class SurfacePathDebugCommand {
                                                                         StringArgumentType.getString(context, "box")
                                                                 )))))))
                         .then(Commands.literal("case")
+                                .then(Commands.literal("load")
+                                        .then(Commands.argument("name", StringArgumentType.word())
+                                                .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                                                        .executes(context -> loadCase(
+                                                                context.getSource(),
+                                                                StringArgumentType.getString(context, "name"),
+                                                                BlockPosArgument.getLoadedBlockPos(context, "pos")
+                                                        )))))
                                 .then(Commands.argument("pos1", BlockPosArgument.blockPos())
                                         .then(Commands.argument("pos2", BlockPosArgument.blockPos())
                                                 .then(Commands.argument("name", StringArgumentType.string())
@@ -302,6 +310,27 @@ public final class SurfacePathDebugCommand {
             return 1;
         } catch (RuntimeException exception) {
             source.sendFailure(Component.literal("导出 case 失败: " + exception.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int loadCase(CommandSourceStack source, String name, BlockPos origin) {
+        try {
+            SurfaceExecutionCaseStore.LoadedCase loadedCase = SurfaceExecutionCaseStore.loadByName(name);
+            SurfaceExecutionCaseStore.PlacementResult placement = SurfaceExecutionCaseStore.place(source.getLevel(), loadedCase, origin);
+            source.sendSuccess(
+                    () -> Component.literal(
+                            "已加载 case: "
+                                    + loadedCase.name()
+                                    + " blocks=" + placement.blockCount()
+                                    + " start=" + placement.startPos() + "@" + placement.startSide()
+                                    + " goal=" + placement.goalPos() + "@" + placement.goalSide()
+                    ),
+                    false
+            );
+            return 1;
+        } catch (RuntimeException exception) {
+            source.sendFailure(Component.literal("加载 case 失败: " + exception.getMessage()));
             return 0;
         }
     }

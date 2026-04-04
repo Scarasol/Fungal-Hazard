@@ -126,7 +126,7 @@ final class OurV2TopLevelGameTestAdapter implements TopLevelExecutionAdapter {
             case "top_v2_recovery_suffix_rejoin" -> runInvalidateOnTicks(follower, new int[]{2}, "suffix rejoin probe");
             case "top_v2_recovery_anchor_rejoin" -> runInvalidateOnTicks(follower, new int[]{6}, "anchor rejoin probe");
             case "top_v2_recovery_double_invalidation" -> runInvalidateOnTicks(follower, new int[]{1, 4}, "double invalidation probe");
-            case "top_v2_auto_world_change_local_recovery" -> runAutoWorldChangeLocalRecovery(follower, placement);
+            case "top_v2_auto_world_change_short_detour_replan" -> runAutoWorldChangeShortDetourReplan(follower, placement);
             case "top_v2_auto_world_change_requires_replan" -> runAutoWorldChangeWithDetour(follower, placement, true);
             case "top_v2_auto_world_change_no_solution" -> runAutoWorldChangeWithDetour(follower, placement, false);
             case "top_v2_auto_world_change_false_alarm_guard" -> runAutoWorldChangeFalseAlarm(follower, placement);
@@ -176,11 +176,11 @@ final class OurV2TopLevelGameTestAdapter implements TopLevelExecutionAdapter {
         return follower.result();
     }
 
-    private SurfacePathFollowerResult runAutoWorldChangeLocalRecovery(SurfacePathFollower follower,
-                                                                      TopLevelGameTestMaterializer.Placement placement) {
+    private SurfacePathFollowerResult runAutoWorldChangeShortDetourReplan(SurfacePathFollower follower,
+                                                                          TopLevelGameTestMaterializer.Placement placement) {
         int ticks = 0;
         boolean mutated = false;
-        BlockPos brokenPrimary = placement.startPos().offset(2, -1, 1);
+        BlockPos brokenPrimary = placement.startPos().offset(2, -1, 0);
         while (follower.snapshot().status() == SurfacePathFollowerStatus.RUNNING) {
             if (!mutated && ticks == 2) {
                 level.setBlock(brokenPrimary, Blocks.AIR.defaultBlockState(), 3);
@@ -291,7 +291,8 @@ final class OurV2TopLevelGameTestAdapter implements TopLevelExecutionAdapter {
                 placement.goalPos(),
                 placement.goalSide()
         );
-        if (direct != null && !direct.isEmpty()) {
+        if (direct != null && !direct.isEmpty()
+                && (!requiresStrictBodyAwareFallback() || executionAwarePlanner.acceptsCandidatePath(direct))) {
             return new ResolvedPath(direct, TopLevelExecutionPathSource.ASTAR_DIRECT);
         }
 
@@ -303,8 +304,13 @@ final class OurV2TopLevelGameTestAdapter implements TopLevelExecutionAdapter {
 
         SurfacePathPlanner.PlannedSurfacePath planned = SurfacePathPlanner.findBestPath(pathFinder, world, resolvedStart, resolvedGoal);
         return planned == null
+                || (requiresStrictBodyAwareFallback() && !executionAwarePlanner.acceptsCandidatePath(planned.nodes()))
                 ? new ResolvedPath(null, TopLevelExecutionPathSource.MISSING)
                 : new ResolvedPath(planned.nodes(), TopLevelExecutionPathSource.PLANNER_FALLBACK);
+    }
+
+    private boolean requiresStrictBodyAwareFallback() {
+        return body.width() > 2.0D;
     }
 
     private TopLevelExecutionObservation failed(TopLevelExecutionProfile profile,

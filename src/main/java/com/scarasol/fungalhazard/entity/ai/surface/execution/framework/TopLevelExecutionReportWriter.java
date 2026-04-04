@@ -104,18 +104,65 @@ public final class TopLevelExecutionReportWriter {
             numberField(builder, 3, "recoveryCount", observation.recoveryCount(), true);
             numberField(builder, 3, "replanCount", observation.replanCount(), true);
             field(builder, 3, "message", observation.message(), true);
+            builder.append(indent(3)).append("\"timing\": {\n");
+            numberField(builder, 4, "materializeNanos", observation.diagnostics().timing().materializeNanos(), true);
+            numberField(builder, 4, "resolvePathNanos", observation.diagnostics().timing().resolvePathNanos(), true);
+            numberField(builder, 4, "diagnosticsNanos", observation.diagnostics().timing().diagnosticsNanos(), true);
+            numberField(builder, 4, "followNanos", observation.diagnostics().timing().followNanos(), true);
+            numberField(builder, 4, "executionAwarePlanningNanos", observation.diagnostics().timing().executionAwarePlanningNanos(), true);
+            numberField(builder, 4, "directAStarNanos", observation.diagnostics().timing().directAStarNanos(), true);
+            numberField(builder, 4, "plannerFallbackNanos", observation.diagnostics().timing().plannerFallbackNanos(), true);
+            numberField(builder, 4, "plannerSearchNanos", observation.diagnostics().timing().plannerSearchNanos(), true);
+            numberField(builder, 4, "plannerCandidateRejectNanos", observation.diagnostics().timing().plannerCandidateRejectNanos(), true);
+            numberField(builder, 4, "plannerOccupancyNanos", observation.diagnostics().timing().plannerOccupancyNanos(), true);
+            numberField(builder, 4, "plannerOccupancyChecks", observation.diagnostics().timing().plannerOccupancyChecks(), true);
+            numberField(builder, 4, "plannerTransitionNanos", observation.diagnostics().timing().plannerTransitionNanos(), true);
+            numberField(builder, 4, "plannerTransitionChecks", observation.diagnostics().timing().plannerTransitionChecks(), false);
+            builder.append(indent(3)).append("},\n");
             builder.append(indent(3)).append("\"diagnostics\": {\n");
             field(builder, 4, "pathSource", observation.diagnostics().pathSource().name(), true);
             field(builder, 4, "resolvedPathSignature", observation.diagnostics().resolvedPathSignature(), true);
             numberField(builder, 4, "resolvedPathNodeCount", observation.diagnostics().resolvedPathNodeCount(), true);
             booleanField(builder, 4, "resolvedPathExecutable", observation.diagnostics().resolvedPathExecutable(), true);
             field(builder, 4, "resolvedPathExecutionMessage", observation.diagnostics().resolvedPathExecutionMessage(), true);
+            numberField(builder, 4, "resolvedPathFailedEdgeIndex", observation.diagnostics().resolvedPathFailedEdgeIndex(), true);
+            field(builder, 4, "resolvedPathFailedEdge", observation.diagnostics().resolvedPathFailedEdge(), true);
             booleanField(builder, 4, "referencePathAvailable", observation.diagnostics().referencePathAvailable(), true);
             field(builder, 4, "referencePathSignature", observation.diagnostics().referencePathSignature(), true);
             numberField(builder, 4, "referencePathNodeCount", observation.diagnostics().referencePathNodeCount(), true);
             booleanField(builder, 4, "referencePathExecutable", observation.diagnostics().referencePathExecutable(), true);
             field(builder, 4, "referencePathExecutionMessage", observation.diagnostics().referencePathExecutionMessage(), true);
-            booleanField(builder, 4, "resolvedPathMatchesReference", observation.diagnostics().resolvedPathMatchesReference(), false);
+            booleanField(builder, 4, "resolvedPathMatchesReference", observation.diagnostics().resolvedPathMatchesReference(), true);
+            builder.append(indent(4)).append("\"plannerTrace\": {\n");
+            booleanField(builder, 5, "available", observation.diagnostics().plannerTrace().available(), true);
+            field(builder, 5, "traceFile", observation.diagnostics().plannerTrace().traceFile(), true);
+            field(builder, 5, "startSide", observation.diagnostics().plannerTrace().startSide(), true);
+            field(builder, 5, "goalSide", observation.diagnostics().plannerTrace().goalSide(), true);
+            booleanField(builder, 5, "goalTouched", observation.diagnostics().plannerTrace().goalTouched(), true);
+            numberField(builder, 5, "closestDistanceToGoal", observation.diagnostics().plannerTrace().closestDistanceToGoal(), true);
+            numberField(builder, 5, "expansionCount", observation.diagnostics().plannerTrace().expansionCount(), true);
+            numberField(builder, 5, "acceptedNeighborCount", observation.diagnostics().plannerTrace().acceptedNeighborCount(), true);
+            builder.append(indent(5)).append("\"attempts\": [\n");
+            Iterator<TopLevelExecutionDiagnostics.PlannerAttemptSummary> plannerAttemptIterator =
+                    observation.diagnostics().plannerTrace().attempts().iterator();
+            while (plannerAttemptIterator.hasNext()) {
+                TopLevelExecutionDiagnostics.PlannerAttemptSummary attempt = plannerAttemptIterator.next();
+                builder.append(indent(6)).append("{\n");
+                numberField(builder, 7, "attempt", attempt.attempt(), true);
+                field(builder, 7, "candidatePathSignature", attempt.candidatePathSignature(), true);
+                field(builder, 7, "failureCategory", attempt.failureCategory(), true);
+                field(builder, 7, "failureNodesSignature", attempt.failureNodesSignature(), true);
+                numberField(builder, 7, "searchNanos", attempt.searchNanos(), true);
+                numberField(builder, 7, "candidateRejectNanos", attempt.candidateRejectNanos(), true);
+                numberField(builder, 7, "totalNanos", attempt.totalNanos(), false);
+                builder.append(indent(6)).append("}");
+                if (plannerAttemptIterator.hasNext()) {
+                    builder.append(',');
+                }
+                builder.append('\n');
+            }
+            builder.append(indent(5)).append("]\n");
+            builder.append(indent(4)).append("}\n");
             builder.append(indent(3)).append("}\n");
             builder.append(indent(2)).append("}");
             if (observationIterator.hasNext()) {

@@ -11,7 +11,9 @@ import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelE
 import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelExecutionScenarioCatalog;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelExecutionSpeedProfile;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelExecutionSpeedProfiles;
+import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelExecutionBodyRoutingExpectations;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelImplementationId;
+import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelExecutionWorldChangeExpectations;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.test.ExecutionBodyProfiles;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.test.OurV2TopLevelExecutionAdapter;
 import org.junit.jupiter.api.Test;
@@ -80,6 +82,20 @@ class SurfaceTopLevelExecutionV2Test {
                 failures.add(bodyName + "/" + speedProfile.name()
                         + " expected " + observation.scenarioName() + " to be " + expectedStatus
                         + " but got " + observation.status()
+                        + (observation.message().isEmpty() ? "" : " (" + observation.message() + ")"));
+            }
+            String worldChangeFailure = TopLevelExecutionWorldChangeExpectations.validate(observation);
+            if (worldChangeFailure != null) {
+                failures.add(bodyName + "/" + speedProfile.name()
+                        + " expected clear world-change behavior for " + observation.scenarioName()
+                        + " but " + worldChangeFailure
+                        + (observation.message().isEmpty() ? "" : " (" + observation.message() + ")"));
+            }
+            String bodyRoutingFailure = TopLevelExecutionBodyRoutingExpectations.validate(observation);
+            if (bodyRoutingFailure != null) {
+                failures.add(bodyName + "/" + speedProfile.name()
+                        + " expected clear body-routing behavior for " + observation.scenarioName()
+                        + " but " + bodyRoutingFailure
                         + (observation.message().isEmpty() ? "" : " (" + observation.message() + ")"));
             }
         }

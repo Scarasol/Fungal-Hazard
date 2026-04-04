@@ -12,6 +12,7 @@ public enum TopLevelExecutionScenarioFamily {
     FENCE_SURMOUNT,
     LOW_CLEARANCE,
     PARTIAL_NEGATIVE,
+    BODY_ROUTING,
     WORLD_CHANGE,
     RECOVERY,
     USER_CASE

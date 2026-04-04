@@ -134,8 +134,11 @@ final class TopLevelGameTestFixtureCatalog {
         ));
         fixtures.put("top_v2_low_clearance_detour_replan_z", lowClearanceDetourReplanZ());
         fixtures.put("top_v2_low_clearance_detour_replan_x", lowClearanceDetourReplanX());
-        fixtures.put("top_v2_auto_world_change_local_recovery", new TopLevelGameTestFixture(
-                "top_v2_auto_world_change_local_recovery",
+        fixtures.put("top_v2_body_routing_small_shortcut_wide_detour_z", bodyRoutingSmallShortcutWideDetourZ());
+        fixtures.put("top_v2_body_routing_small_shortcut_wide_detour_x", bodyRoutingSmallShortcutWideDetourX());
+        fixtures.put("top_v2_body_routing_small_shortcut_two_wide_detour_z", bodyRoutingSmallShortcutTwoWideDetourZ());
+        fixtures.put("top_v2_auto_world_change_short_detour_replan", new TopLevelGameTestFixture(
+                "top_v2_auto_world_change_short_detour_replan",
                 fill(0, 0, 0, 6, 0, 2, stone()),
                 new BlockPos(1, 1, 1),
                 Direction.DOWN,
@@ -213,6 +216,66 @@ final class TopLevelGameTestFixtureCatalog {
         List<TopLevelGameTestFixture.Placement> placements = new ArrayList<>(fill(0, 0, 0, 6, 0, 0, stone()));
         placements.add(TopLevelGameTestFixture.block(3, 0, 3, stone()));
         return placements;
+    }
+
+    private static TopLevelGameTestFixture bodyRoutingSmallShortcutWideDetourZ() {
+        List<TopLevelGameTestFixture.Placement> placements = new ArrayList<>();
+        placements.addAll(fill(0, 0, 0, 0, 0, 8, stone()));
+        placements.addAll(fill(1, 0, 2, 3, 0, 6, stone()));
+        BlockState topSlab = topSlab();
+        placements.add(TopLevelGameTestFixture.block(0, 1, 3, topSlab));
+        placements.add(TopLevelGameTestFixture.block(0, 1, 4, topSlab));
+        placements.add(TopLevelGameTestFixture.block(0, 1, 5, topSlab));
+        return new TopLevelGameTestFixture(
+                "top_v2_body_routing_small_shortcut_wide_detour_z",
+                placements,
+                new BlockPos(0, 1, 0),
+                Direction.DOWN,
+                new BlockPos(0, 1, 8),
+                Direction.DOWN,
+                List.of(),
+                List.of()
+        );
+    }
+
+    private static TopLevelGameTestFixture bodyRoutingSmallShortcutWideDetourX() {
+        List<TopLevelGameTestFixture.Placement> placements = new ArrayList<>();
+        placements.addAll(fill(0, 0, 0, 8, 0, 0, stone()));
+        placements.addAll(fill(2, 0, 1, 6, 0, 3, stone()));
+        BlockState topSlab = topSlab();
+        placements.add(TopLevelGameTestFixture.block(3, 1, 0, topSlab));
+        placements.add(TopLevelGameTestFixture.block(4, 1, 0, topSlab));
+        placements.add(TopLevelGameTestFixture.block(5, 1, 0, topSlab));
+        return new TopLevelGameTestFixture(
+                "top_v2_body_routing_small_shortcut_wide_detour_x",
+                placements,
+                new BlockPos(0, 1, 0),
+                Direction.DOWN,
+                new BlockPos(8, 1, 0),
+                Direction.DOWN,
+                List.of(),
+                List.of()
+        );
+    }
+
+    private static TopLevelGameTestFixture bodyRoutingSmallShortcutTwoWideDetourZ() {
+        List<TopLevelGameTestFixture.Placement> placements = new ArrayList<>();
+        placements.addAll(fill(0, 0, 0, 0, 0, 8, stone()));
+        placements.addAll(fill(1, 0, 2, 2, 0, 6, stone()));
+        BlockState topSlab = topSlab();
+        placements.add(TopLevelGameTestFixture.block(0, 1, 3, topSlab));
+        placements.add(TopLevelGameTestFixture.block(0, 1, 4, topSlab));
+        placements.add(TopLevelGameTestFixture.block(0, 1, 5, topSlab));
+        return new TopLevelGameTestFixture(
+                "top_v2_body_routing_small_shortcut_two_wide_detour_z",
+                placements,
+                new BlockPos(0, 1, 0),
+                Direction.DOWN,
+                new BlockPos(0, 1, 8),
+                Direction.DOWN,
+                List.of(),
+                List.of()
+        );
     }
 
     private static TopLevelGameTestFixture innerCornerFixture() {

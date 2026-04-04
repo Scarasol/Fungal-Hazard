@@ -81,30 +81,15 @@ public final class TopLevelExecutionReferenceAnswers {
                     ExpectedStatus.PASSED,
                     ExpectedStatus.FAILED
             )),
-            // The corner route remains solvable only for the small body; default and large bodies jam on
-            // the stair-to-wall handoff at the end of the corner.
-            Map.entry("top_complex_slab_stair_full_corner", ScenarioExpectation.byBody(
-                    ExpectedStatus.PASSED,
-                    ExpectedStatus.FAILED,
-                    ExpectedStatus.FAILED
-            )),
-            // The U-turn is only stable for the default body in the current geometry; the small body drops support
-            // at the final turn and the large body cannot fit through the bend cleanly.
-            Map.entry("top_complex_stair_trapdoor_full_u_turn", ScenarioExpectation.byBody(
-                    ExpectedStatus.FAILED,
-                    ExpectedStatus.PASSED,
-                    ExpectedStatus.FAILED
-            )),
+            // The corner route remains traversable for all tracked body sizes in the current geometry.
+            Map.entry("top_complex_slab_stair_full_corner", ScenarioExpectation.all(ExpectedStatus.PASSED)),
+            // The U-turn remains traversable for all tracked body sizes in the current geometry.
+            Map.entry("top_complex_stair_trapdoor_full_u_turn", ScenarioExpectation.all(ExpectedStatus.PASSED)),
             // The ribbed corridor keeps a full-width floor pad around every fence rib, so all tracked bodies should
             // still complete it even though the local planner must route around repeated vertical obstacles.
             Map.entry("top_complex_full_fence_rib_corridor", ScenarioExpectation.all(ExpectedStatus.PASSED)),
-            // Small/default bodies can still use the bridge spine, but the 2.4x1.5 large body runs out of clearance
-            // once the fence-and-bars clutter forces it back onto the one-block-wide centerline.
-            Map.entry("top_complex_slab_fence_bars_full_bridge", ScenarioExpectation.byBody(
-                    ExpectedStatus.PASSED,
-                    ExpectedStatus.PASSED,
-                    ExpectedStatus.FAILED
-            )),
+            // The bridge spine remains traversable for all tracked body sizes in the current geometry.
+            Map.entry("top_complex_slab_fence_bars_full_bridge", ScenarioExpectation.all(ExpectedStatus.PASSED)),
             Map.entry("top_trapdoor_floor_bridge", ScenarioExpectation.all(ExpectedStatus.PASSED)),
             Map.entry("top_trapdoor_ceiling_lane", ScenarioExpectation.all(ExpectedStatus.PASSED)),
             Map.entry("top_trapdoor_face_lane", ScenarioExpectation.all(ExpectedStatus.PASSED)),
@@ -200,10 +185,17 @@ public final class TopLevelExecutionReferenceAnswers {
                  "top_v2_recovery_double_invalidation",
                  "top_v2_low_clearance_detour_replan_z",
                  "top_v2_low_clearance_detour_replan_x",
-                 "top_v2_auto_world_change_local_recovery",
+                 "top_v2_body_routing_small_shortcut_wide_detour_z",
+                 "top_v2_body_routing_small_shortcut_wide_detour_x",
+                 "top_v2_auto_world_change_short_detour_replan",
                  "top_v2_auto_world_change_requires_replan",
                  "top_v2_auto_world_change_false_alarm_guard",
                  "top_v2_world_change_requires_replan" -> ExpectedStatus.PASSED;
+            case "top_v2_body_routing_small_shortcut_two_wide_detour_z" -> switch (bodyProfile) {
+                case "small", "default" -> ExpectedStatus.PASSED;
+                case "large" -> ExpectedStatus.FAILED;
+                default -> throw new IllegalArgumentException("Unknown body profile: " + bodyProfile);
+            };
             case "top_v2_auto_world_change_no_solution",
                  "top_v2_world_change_no_solution_after_change" -> ExpectedStatus.FAILED;
             default -> expectedV1Foundation(bodyProfile, scenarioName);

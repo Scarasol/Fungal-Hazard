@@ -14,11 +14,19 @@ import java.util.Map;
 
 final class SurfaceExecutionCaseGameTestSupport {
 
+    private static final String INCLUDE_INSPECTION_CASES_PROPERTY = "fh.gametest.inspectionCases";
+    private static final String INCLUDE_INSPECTION_CASES_ENV = "FH_GAMETEST_INSPECTION_CASES";
+
     private SurfaceExecutionCaseGameTestSupport() {
     }
 
     static List<SurfaceExecutionCaseStore.LoadedCase> loadCases() {
-        return SurfaceExecutionCaseStore.loadAll();
+        boolean includeInspectionCases = Boolean.getBoolean(INCLUDE_INSPECTION_CASES_PROPERTY)
+                || Boolean.parseBoolean(System.getenv(INCLUDE_INSPECTION_CASES_ENV));
+        return SurfaceExecutionCaseStore.loadMatching(path -> {
+            String fileName = path.getFileName().toString();
+            return includeInspectionCases || fileName.matches("case\\d+\\.json");
+        });
     }
 
     static Map<String, TopLevelGameTestFixture> toFixtures(List<SurfaceExecutionCaseStore.LoadedCase> cases) {

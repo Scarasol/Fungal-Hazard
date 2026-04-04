@@ -118,6 +118,16 @@ public final class SurfaceExecutionCaseGameTests {
             return;
         }
 
+        List<String> incorrect = observations.stream()
+                .filter(observation -> implementationId == TopLevelImplementationId.OUR_V2)
+                .map(SurfaceExecutionCaseExpectations::validate)
+                .filter(message -> message != null && !message.isBlank())
+                .toList();
+        if (!incorrect.isEmpty()) {
+            helper.fail("user-case expectation mismatch: " + String.join("; ", incorrect) + " report=" + reportPath);
+            return;
+        }
+
         System.out.println("[GameTest] user cases implementation=" + implementationId.name()
                 + " body=" + bodyProfile
                 + " cases=" + scenarios.size()

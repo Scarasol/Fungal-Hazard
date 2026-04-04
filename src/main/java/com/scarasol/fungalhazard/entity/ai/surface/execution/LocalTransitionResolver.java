@@ -62,6 +62,18 @@ public class LocalTransitionResolver {
             );
         }
 
+        LocalTransitionPlan ceilingTransferPlan = resolveCeilingUnderpassTransferPlan(
+                world,
+                body,
+                fromNode,
+                toNode,
+                startPoint,
+                targetPoint
+        );
+        if (ceilingTransferPlan != null) {
+            return ceilingTransferPlan;
+        }
+
         BlockPos sharedSupport = fromNode.pos().relative(fromNode.side());
         if (sharedSupport.equals(toNode.pos().relative(toNode.side())) && fromNode.side().getAxis() != toNode.side().getAxis()) {
             LocalTransitionPlan sharedSupportPlan = resolveSharedSupportCornerPlan(
@@ -79,6 +91,1387 @@ public class LocalTransitionResolver {
         }
 
         return null;
+    }
+
+    @Nullable
+    private LocalTransitionPlan resolveCeilingUnderpassTransferPlan(SurfaceWorldView world,
+                                                                    SurfaceTraversalBody body,
+                                                                    SurfacePathNode fromNode,
+                                                                    SurfacePathNode toNode,
+                                                                    Vec3 startPoint,
+                                                                    Vec3 targetPoint) {
+        LocalTransitionPlan wallTransferPlan = resolveCeilingWallTransferPlan(
+                world,
+                body,
+                fromNode,
+                toNode,
+                startPoint,
+                targetPoint
+        );
+        if (wallTransferPlan != null) {
+            return wallTransferPlan;
+        }
+        if (fromNode.side() == Direction.DOWN && toNode.side() == Direction.UP) {
+            return resolveFloorToCeilingUnderpassEntry(world, body, fromNode, toNode, startPoint, targetPoint);
+        }
+        if (fromNode.side() == Direction.UP && toNode.side() == Direction.DOWN) {
+            LocalTransitionPlan sameSupportExit = resolveCeilingToFloorSameSupportExit(
+                    world,
+                    body,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    targetPoint
+            );
+            if (sameSupportExit != null) {
+                return sameSupportExit;
+            }
+            return resolveCeilingToFloorUnderpassExit(world, body, fromNode, toNode, startPoint, targetPoint);
+        }
+        return null;
+    }
+
+    @Nullable
+    private LocalTransitionPlan resolveCeilingWallTransferPlan(SurfaceWorldView world,
+                                                               SurfaceTraversalBody body,
+                                                               SurfacePathNode fromNode,
+                                                               SurfacePathNode toNode,
+                                                               Vec3 startPoint,
+                                                               Vec3 targetPoint) {
+        if (fromNode.side() == Direction.UP && toNode.side().getAxis() != Direction.Axis.Y) {
+            return resolveCeilingToWallExit(world, body, fromNode, toNode, startPoint, targetPoint);
+        }
+        if (toNode.side() == Direction.UP && fromNode.side().getAxis() != Direction.Axis.Y) {
+            return resolveWallToCeilingEntry(world, body, fromNode, toNode, startPoint, targetPoint);
+        }
+        return null;
+    }
+
+    @Nullable
+    private LocalTransitionPlan resolveCeilingToWallExit(SurfaceWorldView world,
+                                                         SurfaceTraversalBody body,
+                                                         SurfacePathNode fromNode,
+                                                         SurfacePathNode toNode,
+                                                         Vec3 startPoint,
+                                                         Vec3 targetPoint) {
+        BlockPos sharedSupport = fromNode.pos().relative(fromNode.side());
+        if (!sharedSupport.equals(toNode.pos().relative(toNode.side()))) {
+            return null;
+        }
+
+        LocalTransitionPlan sameSupportExit = resolveCeilingToWallSameSupportExit(
+                world,
+                body,
+                sharedSupport,
+                fromNode,
+                toNode,
+                startPoint,
+                targetPoint
+        );
+        if (sameSupportExit != null) {
+            return sameSupportExit;
+        }
+
+        Direction.Axis moveAxis = toNode.side().getAxis();
+        Direction.Axis lateralAxis = moveAxis == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X;
+        EnumSet<Direction> ceilingOnly = EnumSet.of(Direction.UP);
+        EnumSet<Direction> transitionSides = EnumSet.of(Direction.UP, toNode.side());
+        EnumSet<Direction> wallOnly = EnumSet.of(toNode.side());
+        double moveDelta = axisValue(targetPoint, moveAxis) - axisValue(startPoint, moveAxis);
+        int moveSign = moveDelta >= 0.0D ? 1 : -1;
+        double[] handoffFractions = {0.35D, 0.5D, 0.65D, 0.8D, 1.0D};
+        double[] overshoots = cornerOvershoots(body);
+        double[] lateralOffsets = cornerSweepOffsets(body);
+        double[] wallHeightFractions = {0.35D, 0.5D, 0.7D, 1.0D};
+
+        for (double overshoot : overshoots) {
+            for (double lateralOffset : lateralOffsets) {
+                for (double wallHeightFraction : wallHeightFractions) {
+                    double wallTargetY = lerp(startPoint.y, targetPoint.y, wallHeightFraction);
+                    Vec3 wallContact = withAxis(targetPoint, Direction.Axis.Y, wallTargetY);
+                    for (double handoffFraction : handoffFractions) {
+                        double handoffAxis = lerp(axisValue(startPoint, moveAxis), axisValue(wallContact, moveAxis), handoffFraction)
+                                + moveSign * overshoot;
+                        Vec3 traverse = withAxis(
+                                startPoint,
+                                moveAxis,
+                                handoffAxis
+                        );
+                        Vec3 sweep = withAxis(
+                                traverse,
+                                lateralAxis,
+                                axisValue(wallContact, lateralAxis) + lateralOffset
+                        );
+                        Vec3 descend = withAxis(sweep, Direction.Axis.Y, wallContact.y);
+                        Vec3 settle = withAxis(descend, moveAxis, axisValue(wallContact, moveAxis));
+                        Vec3 align = withAxis(settle, lateralAxis, axisValue(wallContact, lateralAxis));
+
+                        LocalTransitionPlan candidate = new LocalTransitionPlan(
+                                TransitionKind.DIRECT_STEPPED,
+                                fromNode,
+                                toNode,
+                                startPoint,
+                                compactWaypoints(
+                                        new LocalWaypoint(traverse, WaypointRole.PIVOT, ceilingOnly),
+                                        new LocalWaypoint(sweep, WaypointRole.PIVOT, ceilingOnly),
+                                        new LocalWaypoint(descend, WaypointRole.PIVOT, transitionSides),
+                                        new LocalWaypoint(settle, WaypointRole.PIVOT, transitionSides),
+                                        new LocalWaypoint(align, WaypointRole.PIVOT, transitionSides),
+                                        new LocalWaypoint(wallContact, WaypointRole.TARGET, wallOnly)
+                                )
+                        );
+                        if (edgeValidator.validate(world, body, candidate).valid()) {
+                            return candidate;
+                        }
+
+                        Vec3 wallSettleFirst = withAxis(sweep, moveAxis, axisValue(wallContact, moveAxis));
+                        Vec3 wallRise = withAxis(wallSettleFirst, Direction.Axis.Y, wallContact.y);
+                        Vec3 wallAlign = withAxis(wallRise, lateralAxis, axisValue(wallContact, lateralAxis));
+                        candidate = new LocalTransitionPlan(
+                                TransitionKind.DIRECT_STEPPED,
+                                fromNode,
+                                toNode,
+                                startPoint,
+                                compactWaypoints(
+                                        new LocalWaypoint(traverse, WaypointRole.PIVOT, ceilingOnly),
+                                        new LocalWaypoint(sweep, WaypointRole.PIVOT, ceilingOnly),
+                                        new LocalWaypoint(wallSettleFirst, WaypointRole.PIVOT, transitionSides),
+                                        new LocalWaypoint(wallRise, WaypointRole.PIVOT, transitionSides),
+                                        new LocalWaypoint(wallAlign, WaypointRole.PIVOT, transitionSides),
+                                        new LocalWaypoint(wallContact, WaypointRole.TARGET, wallOnly)
+                                )
+                        );
+                        if (edgeValidator.validate(world, body, candidate).valid()) {
+                            return candidate;
+                        }
+                    }
+
+                    for (double handoffFraction : handoffFractions) {
+                        Vec3 sweepFirst = withAxis(
+                                startPoint,
+                                lateralAxis,
+                                axisValue(wallContact, lateralAxis) + lateralOffset
+                        );
+                        double handoffAxis = lerp(axisValue(sweepFirst, moveAxis), axisValue(wallContact, moveAxis), handoffFraction)
+                                + moveSign * overshoot;
+                        Vec3 traverse = withAxis(sweepFirst, moveAxis, handoffAxis);
+                        Vec3 rise = withAxis(traverse, Direction.Axis.Y, wallContact.y);
+                        Vec3 settle = withAxis(rise, moveAxis, axisValue(wallContact, moveAxis));
+                        Vec3 align = withAxis(settle, lateralAxis, axisValue(wallContact, lateralAxis));
+
+                        LocalTransitionPlan candidate = new LocalTransitionPlan(
+                                TransitionKind.DIRECT_STEPPED,
+                                fromNode,
+                                toNode,
+                                startPoint,
+                                compactWaypoints(
+                                        new LocalWaypoint(sweepFirst, WaypointRole.PIVOT, ceilingOnly),
+                                        new LocalWaypoint(traverse, WaypointRole.PIVOT, ceilingOnly),
+                                        new LocalWaypoint(rise, WaypointRole.PIVOT, transitionSides),
+                                        new LocalWaypoint(settle, WaypointRole.PIVOT, transitionSides),
+                                        new LocalWaypoint(align, WaypointRole.PIVOT, transitionSides),
+                                        new LocalWaypoint(wallContact, WaypointRole.TARGET, wallOnly)
+                                )
+                        );
+                        if (edgeValidator.validate(world, body, candidate).valid()) {
+                            return candidate;
+                        }
+
+                        Vec3 sweepSettleFirst = withAxis(sweepFirst, moveAxis, axisValue(wallContact, moveAxis));
+                        Vec3 sweepAlignBeforeRise = withAxis(sweepSettleFirst, lateralAxis, axisValue(wallContact, lateralAxis));
+                        Vec3 sweepRise = withAxis(sweepAlignBeforeRise, Direction.Axis.Y, wallContact.y);
+                        candidate = new LocalTransitionPlan(
+                                TransitionKind.DIRECT_STEPPED,
+                                fromNode,
+                                toNode,
+                                startPoint,
+                                compactWaypoints(
+                                        new LocalWaypoint(sweepFirst, WaypointRole.PIVOT, ceilingOnly),
+                                        new LocalWaypoint(sweepSettleFirst, WaypointRole.PIVOT, transitionSides),
+                                        new LocalWaypoint(sweepAlignBeforeRise, WaypointRole.PIVOT, transitionSides),
+                                        new LocalWaypoint(sweepRise, WaypointRole.PIVOT, transitionSides),
+                                        new LocalWaypoint(wallContact, WaypointRole.TARGET, wallOnly)
+                                )
+                        );
+                        if (edgeValidator.validate(world, body, candidate).valid()) {
+                            return candidate;
+                        }
+                    }
+
+                    double boundaryAxis = axisValue(targetPoint, moveAxis);
+                    Vec3 boundaryContact = withAxis(startPoint, moveAxis, boundaryAxis);
+                    Vec3 boundarySweep = withAxis(
+                            boundaryContact,
+                            lateralAxis,
+                            axisValue(wallContact, lateralAxis) + lateralOffset
+                    );
+                    Vec3 boundaryRise = withAxis(boundarySweep, Direction.Axis.Y, wallContact.y);
+                    Vec3 boundaryAlign = withAxis(boundaryRise, lateralAxis, axisValue(wallContact, lateralAxis));
+
+                    LocalTransitionPlan candidate = new LocalTransitionPlan(
+                            TransitionKind.DIRECT_STEPPED,
+                            fromNode,
+                            toNode,
+                            startPoint,
+                            compactWaypoints(
+                                    new LocalWaypoint(boundaryContact, WaypointRole.PIVOT, transitionSides),
+                                    new LocalWaypoint(boundarySweep, WaypointRole.PIVOT, transitionSides),
+                                    new LocalWaypoint(boundaryRise, WaypointRole.PIVOT, transitionSides),
+                                    new LocalWaypoint(boundaryAlign, WaypointRole.PIVOT, transitionSides),
+                                    new LocalWaypoint(wallContact, WaypointRole.TARGET, wallOnly)
+                            )
+                    );
+                    if (edgeValidator.validate(world, body, candidate).valid()) {
+                        return candidate;
+                    }
+
+                    Vec3 boundaryRiseFirst = withAxis(boundaryContact, Direction.Axis.Y, wallContact.y);
+                    Vec3 boundaryTraverseAfterRise = withAxis(
+                            boundaryRiseFirst,
+                            lateralAxis,
+                            axisValue(wallContact, lateralAxis) + lateralOffset
+                    );
+                    Vec3 boundarySettle = withAxis(boundaryTraverseAfterRise, lateralAxis, axisValue(wallContact, lateralAxis));
+                    candidate = new LocalTransitionPlan(
+                            TransitionKind.DIRECT_STEPPED,
+                            fromNode,
+                            toNode,
+                            startPoint,
+                            compactWaypoints(
+                                    new LocalWaypoint(boundaryContact, WaypointRole.PIVOT, transitionSides),
+                                    new LocalWaypoint(boundaryRiseFirst, WaypointRole.PIVOT, transitionSides),
+                                    new LocalWaypoint(boundaryTraverseAfterRise, WaypointRole.PIVOT, transitionSides),
+                                    new LocalWaypoint(boundarySettle, WaypointRole.PIVOT, transitionSides),
+                                    new LocalWaypoint(wallContact, WaypointRole.TARGET, wallOnly)
+                            )
+                    );
+                    if (edgeValidator.validate(world, body, candidate).valid()) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    @Nullable
+    private LocalTransitionPlan resolveCeilingToWallSameSupportExit(SurfaceWorldView world,
+                                                                    SurfaceTraversalBody body,
+                                                                    BlockPos sharedSupport,
+                                                                    SurfacePathNode fromNode,
+                                                                    SurfacePathNode toNode,
+                                                                    Vec3 startPoint,
+                                                                    Vec3 targetPoint) {
+        if (fromNode.side() != Direction.UP || toNode.side().getAxis() == Direction.Axis.Y) {
+            return null;
+        }
+
+        List<AABB> supportBoxes = SurfaceShapeGeometry.translatedBoxes(world, sharedSupport);
+        if (supportBoxes.isEmpty()) {
+            return null;
+        }
+
+        Direction.Axis exitAxis = toNode.side().getAxis();
+        Direction.Axis freeAxis = exitAxis == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X;
+        double targetExit = axisValue(targetPoint, exitAxis);
+        double targetFree = axisValue(targetPoint, freeAxis);
+        double startFree = axisValue(startPoint, freeAxis);
+        double minFree = minCoordinate(supportBoxes, freeAxis) - body.halfWidth() - 0.05D;
+        double maxFree = maxCoordinate(supportBoxes, freeAxis) + body.halfWidth() + 0.05D;
+        double outsideExit = supportExteriorCoordinate(supportBoxes, toNode.side(), body);
+
+        EnumSet<Direction> transitionSides = EnumSet.of(Direction.UP, toNode.side());
+        EnumSet<Direction> wallOnly = EnumSet.of(toNode.side());
+        double clampedStartFree = Math.max(minFree, Math.min(maxFree, startFree));
+        double boundaryTarget = targetFree <= clampedStartFree ? minFree : maxFree;
+        double[] freeTargets = distinctOffsets(
+                targetFree,
+                clampedStartFree,
+                minFree,
+                maxFree,
+                boundaryTarget,
+                (clampedStartFree + targetFree) * 0.5D
+        );
+
+        for (double freeTarget : freeTargets) {
+            Vec3 outsideStep = withAxis(startPoint, exitAxis, outsideExit);
+            Vec3 outsideSweep = withAxis(outsideStep, freeAxis, freeTarget);
+            Vec3 outsideRise = withAxis(outsideSweep, Direction.Axis.Y, targetPoint.y);
+            Vec3 outsideSettleExit = withAxis(outsideRise, exitAxis, targetExit);
+            Vec3 outsideAlign = withAxis(outsideSettleExit, freeAxis, targetFree);
+
+            LocalTransitionPlan candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(outsideStep, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(outsideSweep, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(outsideRise, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(outsideSettleExit, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(outsideAlign, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, wallOnly)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+
+            Vec3 outsideRiseFirst = withAxis(outsideStep, Direction.Axis.Y, targetPoint.y);
+            Vec3 outsideSweepAfterRise = withAxis(outsideRiseFirst, freeAxis, freeTarget);
+            Vec3 outsideExitAfterSweep = withAxis(outsideSweepAfterRise, exitAxis, targetExit);
+            Vec3 outsideFreeSettle = withAxis(outsideExitAfterSweep, freeAxis, targetFree);
+            candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(outsideStep, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(outsideRiseFirst, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(outsideSweepAfterRise, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(outsideExitAfterSweep, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(outsideFreeSettle, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, wallOnly)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+
+            Vec3 stepOut = withAxis(startPoint, exitAxis, targetExit);
+            Vec3 sweep = withAxis(stepOut, freeAxis, freeTarget);
+            Vec3 rise = withAxis(sweep, Direction.Axis.Y, targetPoint.y);
+            Vec3 align = withAxis(rise, freeAxis, targetFree);
+
+            candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(stepOut, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(sweep, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(rise, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(align, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, wallOnly)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+
+            Vec3 riseFirst = withAxis(stepOut, Direction.Axis.Y, targetPoint.y);
+            Vec3 sweepAfterRise = withAxis(riseFirst, freeAxis, freeTarget);
+            Vec3 settle = withAxis(sweepAfterRise, freeAxis, targetFree);
+            candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(stepOut, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(riseFirst, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(sweepAfterRise, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(settle, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, wallOnly)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+
+            if (Math.abs(freeTarget - clampedStartFree) > AXIS_EPSILON) {
+                Vec3 sweepFirst = withAxis(startPoint, freeAxis, freeTarget);
+                Vec3 stepAfterSweep = withAxis(sweepFirst, exitAxis, targetExit);
+                Vec3 riseAfterSweep = withAxis(stepAfterSweep, Direction.Axis.Y, targetPoint.y);
+                Vec3 alignAfterSweep = withAxis(riseAfterSweep, freeAxis, targetFree);
+                candidate = new LocalTransitionPlan(
+                        TransitionKind.DIRECT_STEPPED,
+                        fromNode,
+                        toNode,
+                        startPoint,
+                        compactWaypoints(
+                                new LocalWaypoint(sweepFirst, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(stepAfterSweep, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(riseAfterSweep, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(alignAfterSweep, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(targetPoint, WaypointRole.TARGET, wallOnly)
+                        )
+                );
+                if (edgeValidator.validate(world, body, candidate).valid()) {
+                    return candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    @Nullable
+    private LocalTransitionPlan resolveWallToCeilingEntry(SurfaceWorldView world,
+                                                          SurfaceTraversalBody body,
+                                                          SurfacePathNode fromNode,
+                                                          SurfacePathNode toNode,
+                                                          Vec3 startPoint,
+                                                          Vec3 targetPoint) {
+        BlockPos sharedSupport = toNode.pos().relative(toNode.side());
+        if (!sharedSupport.equals(fromNode.pos().relative(fromNode.side()))) {
+            return null;
+        }
+
+        Direction.Axis moveAxis = fromNode.side().getAxis();
+        Direction.Axis lateralAxis = moveAxis == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X;
+        EnumSet<Direction> wallOnly = EnumSet.of(fromNode.side());
+        EnumSet<Direction> transitionSides = EnumSet.of(fromNode.side(), Direction.UP);
+        EnumSet<Direction> ceilingOnly = EnumSet.of(Direction.UP);
+        List<AABB> supportBoxes = SurfaceShapeGeometry.translatedBoxes(world, sharedSupport);
+        if (supportBoxes.isEmpty()) {
+            return null;
+        }
+        double startLateral = axisValue(startPoint, lateralAxis);
+        double targetLateral = axisValue(targetPoint, lateralAxis);
+        double minLateral = minCoordinate(supportBoxes, lateralAxis) - body.halfWidth() - 0.05D;
+        double maxLateral = maxCoordinate(supportBoxes, lateralAxis) + body.halfWidth() + 0.05D;
+        double outsideMove = supportExteriorCoordinate(supportBoxes, fromNode.side(), body);
+        double[] lateralTargets = distinctOffsets(
+                targetLateral,
+                startLateral,
+                minLateral,
+                maxLateral,
+                (startLateral + targetLateral) * 0.5D
+        );
+        double targetMove = axisValue(targetPoint, moveAxis);
+
+        for (double lateralTarget : lateralTargets) {
+            Vec3 outsideFirst = withAxis(startPoint, moveAxis, outsideMove);
+            Vec3 outsideRise = withAxis(outsideFirst, Direction.Axis.Y, targetPoint.y);
+            Vec3 outsideSweep = withAxis(outsideRise, lateralAxis, lateralTarget);
+            Vec3 outsideSettleMove = withAxis(outsideSweep, moveAxis, targetMove);
+            Vec3 outsideAlign = withAxis(outsideSettleMove, lateralAxis, targetLateral);
+
+            LocalTransitionPlan candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(outsideFirst, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(outsideRise, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(outsideSweep, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(outsideSettleMove, WaypointRole.PIVOT, ceilingOnly),
+                            new LocalWaypoint(outsideAlign, WaypointRole.PIVOT, ceilingOnly),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, ceilingOnly)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+
+            Vec3 outsideSweepFirst = withAxis(outsideFirst, lateralAxis, lateralTarget);
+            Vec3 outsideRiseAfterSweep = withAxis(outsideSweepFirst, Direction.Axis.Y, targetPoint.y);
+            Vec3 outsideTraverse = withAxis(outsideRiseAfterSweep, moveAxis, targetMove);
+            Vec3 outsideFreeAlign = withAxis(outsideTraverse, lateralAxis, targetLateral);
+            candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(outsideFirst, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(outsideSweepFirst, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(outsideRiseAfterSweep, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(outsideTraverse, WaypointRole.PIVOT, ceilingOnly),
+                            new LocalWaypoint(outsideFreeAlign, WaypointRole.PIVOT, ceilingOnly),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, ceilingOnly)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+
+            Vec3 sweepFirst = withAxis(startPoint, lateralAxis, lateralTarget);
+            Vec3 riseAfterSweep = withAxis(sweepFirst, Direction.Axis.Y, targetPoint.y);
+            Vec3 outwardAfterRise = withAxis(riseAfterSweep, moveAxis, targetMove);
+            Vec3 alignAfterOutward = withAxis(outwardAfterRise, lateralAxis, targetLateral);
+
+            candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(sweepFirst, WaypointRole.PIVOT, wallOnly),
+                            new LocalWaypoint(riseAfterSweep, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(outwardAfterRise, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(alignAfterOutward, WaypointRole.PIVOT, ceilingOnly),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, ceilingOnly)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+
+            Vec3 outwardFirst = withAxis(startPoint, moveAxis, targetMove);
+            Vec3 sweepAfterOutward = withAxis(outwardFirst, lateralAxis, lateralTarget);
+            Vec3 riseAfterOutward = withAxis(sweepAfterOutward, Direction.Axis.Y, targetPoint.y);
+            Vec3 settleAfterRise = withAxis(riseAfterOutward, lateralAxis, targetLateral);
+            candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(outwardFirst, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(sweepAfterOutward, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(riseAfterOutward, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(settleAfterRise, WaypointRole.PIVOT, ceilingOnly),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, ceilingOnly)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+        }
+
+        double[] handoffFractions = {0.35D, 0.5D, 0.65D, 0.8D, 1.0D};
+        double[] lateralOffsets = cornerSweepOffsets(body);
+
+        for (double lateralOffset : lateralOffsets) {
+            for (double handoffFraction : handoffFractions) {
+                double handoffY = lerp(startPoint.y, targetPoint.y, handoffFraction);
+                Vec3 rise = withAxis(startPoint, Direction.Axis.Y, handoffY);
+                Vec3 outward = withAxis(rise, moveAxis, lerp(axisValue(startPoint, moveAxis), axisValue(targetPoint, moveAxis), handoffFraction));
+                Vec3 sweep = withAxis(outward, lateralAxis, axisValue(targetPoint, lateralAxis) + lateralOffset);
+                Vec3 traverse = withAxis(sweep, moveAxis, axisValue(targetPoint, moveAxis));
+                Vec3 align = withAxis(traverse, lateralAxis, axisValue(targetPoint, lateralAxis));
+
+                LocalTransitionPlan candidate = new LocalTransitionPlan(
+                        TransitionKind.DIRECT_STEPPED,
+                        fromNode,
+                        toNode,
+                        startPoint,
+                        compactWaypoints(
+                                new LocalWaypoint(rise, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(outward, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweep, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(traverse, WaypointRole.PIVOT, ceilingOnly),
+                                new LocalWaypoint(align, WaypointRole.PIVOT, ceilingOnly),
+                                new LocalWaypoint(targetPoint, WaypointRole.TARGET, ceilingOnly)
+                        )
+                );
+                if (edgeValidator.validate(world, body, candidate).valid()) {
+                    return candidate;
+                }
+
+                Vec3 outwardFirst = withAxis(startPoint, moveAxis, axisValue(targetPoint, moveAxis));
+                Vec3 sweepAfterOutward = withAxis(outwardFirst, lateralAxis, axisValue(targetPoint, lateralAxis) + lateralOffset);
+                Vec3 riseAfterOutward = withAxis(sweepAfterOutward, Direction.Axis.Y, handoffY);
+                Vec3 alignAfterOutward = withAxis(riseAfterOutward, lateralAxis, axisValue(targetPoint, lateralAxis));
+                candidate = new LocalTransitionPlan(
+                        TransitionKind.DIRECT_STEPPED,
+                        fromNode,
+                        toNode,
+                        startPoint,
+                        compactWaypoints(
+                                new LocalWaypoint(outwardFirst, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweepAfterOutward, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(riseAfterOutward, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(alignAfterOutward, WaypointRole.PIVOT, ceilingOnly),
+                                new LocalWaypoint(targetPoint, WaypointRole.TARGET, ceilingOnly)
+                        )
+                );
+                if (edgeValidator.validate(world, body, candidate).valid()) {
+                    return candidate;
+                }
+
+                Vec3 sweepFirst = withAxis(startPoint, lateralAxis, axisValue(targetPoint, lateralAxis) + lateralOffset);
+                Vec3 sweepRise = withAxis(sweepFirst, Direction.Axis.Y, handoffY);
+                Vec3 sweepOutward = withAxis(
+                        sweepRise,
+                        moveAxis,
+                        lerp(axisValue(sweepRise, moveAxis), axisValue(targetPoint, moveAxis), handoffFraction)
+                );
+                Vec3 sweepTraverse = withAxis(sweepOutward, moveAxis, axisValue(targetPoint, moveAxis));
+                Vec3 sweepAlign = withAxis(sweepTraverse, lateralAxis, axisValue(targetPoint, lateralAxis));
+
+                candidate = new LocalTransitionPlan(
+                        TransitionKind.DIRECT_STEPPED,
+                        fromNode,
+                        toNode,
+                        startPoint,
+                        compactWaypoints(
+                                new LocalWaypoint(sweepFirst, WaypointRole.PIVOT, wallOnly),
+                                new LocalWaypoint(sweepRise, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweepOutward, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweepTraverse, WaypointRole.PIVOT, ceilingOnly),
+                                new LocalWaypoint(sweepAlign, WaypointRole.PIVOT, ceilingOnly),
+                                new LocalWaypoint(targetPoint, WaypointRole.TARGET, ceilingOnly)
+                        )
+                );
+                if (edgeValidator.validate(world, body, candidate).valid()) {
+                    return candidate;
+                }
+
+                Vec3 sweepOutwardFirst = withAxis(sweepFirst, moveAxis, axisValue(targetPoint, moveAxis));
+                Vec3 sweepRiseAfterOutward = withAxis(sweepOutwardFirst, Direction.Axis.Y, handoffY);
+                Vec3 sweepAlignAfterOutward = withAxis(sweepRiseAfterOutward, lateralAxis, axisValue(targetPoint, lateralAxis));
+                candidate = new LocalTransitionPlan(
+                        TransitionKind.DIRECT_STEPPED,
+                        fromNode,
+                        toNode,
+                        startPoint,
+                        compactWaypoints(
+                                new LocalWaypoint(sweepFirst, WaypointRole.PIVOT, wallOnly),
+                                new LocalWaypoint(sweepOutwardFirst, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweepRiseAfterOutward, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweepAlignAfterOutward, WaypointRole.PIVOT, ceilingOnly),
+                                new LocalWaypoint(targetPoint, WaypointRole.TARGET, ceilingOnly)
+                        )
+                );
+                if (edgeValidator.validate(world, body, candidate).valid()) {
+                    return candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    @Nullable
+    private LocalTransitionPlan resolveFloorToCeilingUnderpassEntry(SurfaceWorldView world,
+                                                                    SurfaceTraversalBody body,
+                                                                    SurfacePathNode fromNode,
+                                                                    SurfacePathNode toNode,
+                                                                    Vec3 startPoint,
+                                                                    Vec3 targetPoint) {
+        int dx = toNode.pos().getX() - fromNode.pos().getX();
+        int dz = toNode.pos().getZ() - fromNode.pos().getZ();
+        int dy = toNode.pos().getY() - fromNode.pos().getY();
+        if ((Math.abs(dx) + Math.abs(dz) > 1) || (dy != -2 && dy != -1 && dy != 0)) {
+            return null;
+        }
+
+        if (dx == 0 && dz == 0 && dy == -2) {
+            LocalTransitionPlan sameSupportEntry = resolveFloorToCeilingSameSupportEntry(
+                    world,
+                    body,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    targetPoint
+            );
+            if (sameSupportEntry != null) {
+                return sameSupportEntry;
+            }
+        }
+
+        if (dy == -2) {
+            LocalTransitionPlan underBridgeEntry = resolveFloorToUnderBridgeCeilingEntry(
+                    world,
+                    body,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    targetPoint,
+                    dx,
+                    dz
+            );
+            if (underBridgeEntry != null) {
+                return underBridgeEntry;
+            }
+        }
+
+        Direction.Axis moveAxis = dx != 0 ? Direction.Axis.X : Direction.Axis.Z;
+        Direction.Axis lateralAxis = moveAxis == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X;
+        EnumSet<Direction> transitionSides = EnumSet.of(Direction.DOWN, Direction.UP);
+        double[] handoffFractions = {0.35D, 0.65D, 1.0D};
+
+        for (double handoffFraction : handoffFractions) {
+            Vec3 boundaryEnter = withAxis(startPoint, moveAxis, lerp(axisValue(startPoint, moveAxis), axisValue(targetPoint, moveAxis), handoffFraction));
+            Vec3 descend = withAxis(boundaryEnter, Direction.Axis.Y, targetPoint.y);
+            Vec3 traverse = withAxis(descend, moveAxis, axisValue(targetPoint, moveAxis));
+            LocalTransitionPlan candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(boundaryEnter, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(descend, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(traverse, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, transitionSides)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+
+            if (Math.abs(axisValue(startPoint, lateralAxis) - axisValue(targetPoint, lateralAxis)) > AXIS_EPSILON) {
+                Vec3 sweep = withAxis(boundaryEnter, lateralAxis, axisValue(targetPoint, lateralAxis));
+                Vec3 sweepDescend = withAxis(sweep, Direction.Axis.Y, targetPoint.y);
+                Vec3 sweepTraverse = withAxis(sweepDescend, moveAxis, axisValue(targetPoint, moveAxis));
+                candidate = new LocalTransitionPlan(
+                        TransitionKind.DIRECT_STEPPED,
+                        fromNode,
+                        toNode,
+                        startPoint,
+                        compactWaypoints(
+                                new LocalWaypoint(boundaryEnter, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweep, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweepDescend, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweepTraverse, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(targetPoint, WaypointRole.TARGET, transitionSides)
+                        )
+                );
+                if (edgeValidator.validate(world, body, candidate).valid()) {
+                    return candidate;
+                }
+
+                Vec3 sweepFirst = withAxis(startPoint, lateralAxis, axisValue(targetPoint, lateralAxis));
+                Vec3 sweepBoundary = withAxis(sweepFirst, moveAxis, axisValue(boundaryEnter, moveAxis));
+                Vec3 sweepFirstDescend = withAxis(sweepBoundary, Direction.Axis.Y, targetPoint.y);
+                Vec3 sweepFirstTraverse = withAxis(sweepFirstDescend, moveAxis, axisValue(targetPoint, moveAxis));
+                candidate = new LocalTransitionPlan(
+                        TransitionKind.DIRECT_STEPPED,
+                        fromNode,
+                        toNode,
+                        startPoint,
+                        compactWaypoints(
+                                new LocalWaypoint(sweepFirst, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweepBoundary, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweepFirstDescend, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweepFirstTraverse, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(targetPoint, WaypointRole.TARGET, transitionSides)
+                        )
+                );
+                if (edgeValidator.validate(world, body, candidate).valid()) {
+                    return candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    @Nullable
+    private LocalTransitionPlan resolveFloorToCeilingSameSupportEntry(SurfaceWorldView world,
+                                                                      SurfaceTraversalBody body,
+                                                                      SurfacePathNode fromNode,
+                                                                      SurfacePathNode toNode,
+                                                                      Vec3 startPoint,
+                                                                      Vec3 targetPoint) {
+        if (!fromNode.pos().below().below().equals(toNode.pos())) {
+            return null;
+        }
+
+        BlockPos sharedSupport = fromNode.pos().below();
+        if (!sharedSupport.equals(toNode.pos().relative(Direction.UP))) {
+            return null;
+        }
+
+        EnumSet<Direction> transitionSides = EnumSet.of(Direction.DOWN, Direction.UP);
+        List<AABB> supportBoxes = SurfaceShapeGeometry.translatedBoxes(world, sharedSupport);
+        if (supportBoxes.isEmpty()) {
+            return null;
+        }
+
+        for (Direction direction : Direction.Plane.HORIZONTAL) {
+            Direction.Axis exitAxis = direction.getAxis();
+            Direction.Axis lateralAxis = exitAxis == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X;
+            double outside = supportExteriorCoordinate(supportBoxes, direction, body);
+            EnumSet<Direction> floorAndWall = EnumSet.of(Direction.DOWN, direction);
+            EnumSet<Direction> wallAndCeiling = EnumSet.of(Direction.DOWN, Direction.UP, direction);
+            EnumSet<Direction> ceilingOnly = EnumSet.of(Direction.UP);
+
+            Vec3 stepOut = withAxis(startPoint, exitAxis, outside);
+            Vec3 descend = withAxis(stepOut, Direction.Axis.Y, targetPoint.y);
+            Vec3 align = withAxis(descend, lateralAxis, axisValue(targetPoint, lateralAxis));
+
+            LocalTransitionPlan candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(stepOut, WaypointRole.PIVOT, floorAndWall),
+                            new LocalWaypoint(descend, WaypointRole.PIVOT, wallAndCeiling),
+                            new LocalWaypoint(align, WaypointRole.PIVOT, ceilingOnly),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, ceilingOnly)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+
+            Vec3 descendFirst = withAxis(startPoint, Direction.Axis.Y, targetPoint.y);
+            Vec3 sweepAfterDescend = withAxis(descendFirst, exitAxis, outside);
+            Vec3 settleAfterSweep = withAxis(sweepAfterDescend, lateralAxis, axisValue(targetPoint, lateralAxis));
+            candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(descendFirst, WaypointRole.PIVOT, wallAndCeiling),
+                            new LocalWaypoint(sweepAfterDescend, WaypointRole.PIVOT, wallAndCeiling),
+                            new LocalWaypoint(settleAfterSweep, WaypointRole.PIVOT, ceilingOnly),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, ceilingOnly)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    @Nullable
+    private LocalTransitionPlan resolveFloorToUnderBridgeCeilingEntry(SurfaceWorldView world,
+                                                                      SurfaceTraversalBody body,
+                                                                      SurfacePathNode fromNode,
+                                                                      SurfacePathNode toNode,
+                                                                      Vec3 startPoint,
+                                                                      Vec3 targetPoint,
+                                                                      int dx,
+                                                                      int dz) {
+        Direction.Axis moveAxis = dx != 0 ? Direction.Axis.X : Direction.Axis.Z;
+        int moveSign = moveAxis == Direction.Axis.X ? Integer.signum(dx) : Integer.signum(dz);
+        Direction.Axis lateralAxis = moveAxis == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X;
+        BlockPos supportPos = toNode.pos().relative(Direction.UP);
+        List<AABB> supportBoxes = SurfaceShapeGeometry.translatedBoxes(world, supportPos);
+        if (supportBoxes.isEmpty()) {
+            return null;
+        }
+
+        Direction approachSide = sideForAxis(moveAxis, -moveSign);
+        double outsideApproach = supportExteriorCoordinate(supportBoxes, approachSide, body);
+        double targetMove = axisValue(targetPoint, moveAxis);
+        double targetFree = axisValue(targetPoint, lateralAxis);
+        double startFree = axisValue(startPoint, lateralAxis);
+        double minFree = minCoordinate(supportBoxes, lateralAxis) - body.halfWidth() - 0.05D;
+        double maxFree = maxCoordinate(supportBoxes, lateralAxis) + body.halfWidth() + 0.05D;
+        double clampedStartFree = Math.max(minFree, Math.min(maxFree, startFree));
+        double boundaryTarget = targetFree <= clampedStartFree ? minFree : maxFree;
+        double[] freeTargets = distinctOffsets(
+                targetFree,
+                clampedStartFree,
+                minFree,
+                maxFree,
+                boundaryTarget,
+                (clampedStartFree + targetFree) * 0.5D
+        );
+        EnumSet<Direction> floorAndWall = EnumSet.of(Direction.DOWN, approachSide);
+        EnumSet<Direction> wallAndCeiling = EnumSet.of(Direction.DOWN, Direction.UP, approachSide);
+        EnumSet<Direction> ceilingOnly = EnumSet.of(Direction.UP);
+
+        for (double freeTarget : freeTargets) {
+            Vec3 retreat = withAxis(startPoint, moveAxis, outsideApproach);
+            Vec3 sweep = withAxis(retreat, lateralAxis, freeTarget);
+            Vec3 descend = withAxis(sweep, Direction.Axis.Y, targetPoint.y);
+            Vec3 advance = withAxis(descend, moveAxis, targetMove);
+            Vec3 align = withAxis(advance, lateralAxis, targetFree);
+
+            LocalTransitionPlan candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(retreat, WaypointRole.PIVOT, floorAndWall),
+                            new LocalWaypoint(sweep, WaypointRole.PIVOT, floorAndWall),
+                            new LocalWaypoint(descend, WaypointRole.PIVOT, wallAndCeiling),
+                            new LocalWaypoint(advance, WaypointRole.PIVOT, ceilingOnly),
+                            new LocalWaypoint(align, WaypointRole.PIVOT, ceilingOnly),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, ceilingOnly)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+
+            Vec3 sweepFirst = withAxis(startPoint, lateralAxis, freeTarget);
+            Vec3 retreatAfterSweep = withAxis(sweepFirst, moveAxis, outsideApproach);
+            Vec3 descendAfterSweep = withAxis(retreatAfterSweep, Direction.Axis.Y, targetPoint.y);
+            Vec3 advanceAfterDescend = withAxis(descendAfterSweep, moveAxis, targetMove);
+            Vec3 alignAfterAdvance = withAxis(advanceAfterDescend, lateralAxis, targetFree);
+            candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(sweepFirst, WaypointRole.PIVOT, floorAndWall),
+                            new LocalWaypoint(retreatAfterSweep, WaypointRole.PIVOT, floorAndWall),
+                            new LocalWaypoint(descendAfterSweep, WaypointRole.PIVOT, wallAndCeiling),
+                            new LocalWaypoint(advanceAfterDescend, WaypointRole.PIVOT, ceilingOnly),
+                            new LocalWaypoint(alignAfterAdvance, WaypointRole.PIVOT, ceilingOnly),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, ceilingOnly)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+
+            Vec3 retreatDescend = withAxis(retreat, Direction.Axis.Y, targetPoint.y);
+            Vec3 retreatAdvance = withAxis(retreatDescend, moveAxis, targetMove);
+            Vec3 retreatAlign = withAxis(retreatAdvance, lateralAxis, targetFree);
+            candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(retreat, WaypointRole.PIVOT, floorAndWall),
+                            new LocalWaypoint(retreatDescend, WaypointRole.PIVOT, wallAndCeiling),
+                            new LocalWaypoint(retreatAdvance, WaypointRole.PIVOT, ceilingOnly),
+                            new LocalWaypoint(retreatAlign, WaypointRole.PIVOT, ceilingOnly),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, ceilingOnly)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    @Nullable
+    private LocalTransitionPlan resolveCeilingToFloorUnderpassExit(SurfaceWorldView world,
+                                                                   SurfaceTraversalBody body,
+                                                                   SurfacePathNode fromNode,
+                                                                   SurfacePathNode toNode,
+                                                                   Vec3 startPoint,
+                                                                   Vec3 targetPoint) {
+        int dx = toNode.pos().getX() - fromNode.pos().getX();
+        int dz = toNode.pos().getZ() - fromNode.pos().getZ();
+        int dy = toNode.pos().getY() - fromNode.pos().getY();
+        if (Math.abs(dx) + Math.abs(dz) != 1 || (dy != 2 && dy != 0)) {
+            return null;
+        }
+
+        Direction.Axis moveAxis = dx != 0 ? Direction.Axis.X : Direction.Axis.Z;
+        Direction.Axis lateralAxis = moveAxis == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X;
+        EnumSet<Direction> transitionSides = EnumSet.of(Direction.DOWN, Direction.UP);
+        if (dy == 2) {
+            BlockPos supportPos = fromNode.pos().above();
+            List<AABB> supportBoxes = SurfaceShapeGeometry.translatedBoxes(world, supportPos);
+            if (!supportBoxes.isEmpty()) {
+                Direction exitDirection = moveAxis == Direction.Axis.X
+                        ? (dx > 0 ? Direction.EAST : Direction.WEST)
+                        : (dz > 0 ? Direction.SOUTH : Direction.NORTH);
+                EnumSet<Direction> ceilingAndWall = EnumSet.of(Direction.UP, exitDirection);
+                EnumSet<Direction> ceilingWallFloor = EnumSet.of(Direction.UP, Direction.DOWN, exitDirection);
+                EnumSet<Direction> floorOnly = EnumSet.of(Direction.DOWN);
+                double outside = supportExteriorCoordinate(supportBoxes, exitDirection, body);
+                double targetMove = axisValue(targetPoint, moveAxis);
+                double targetLateral = axisValue(targetPoint, lateralAxis);
+
+                Vec3 outsideStep = withAxis(startPoint, moveAxis, outside);
+                Vec3 outsideRise = withAxis(outsideStep, Direction.Axis.Y, targetPoint.y);
+                Vec3 outsideAlign = withAxis(outsideRise, lateralAxis, targetLateral);
+                Vec3 outsideSettle = withAxis(outsideAlign, moveAxis, targetMove);
+
+                LocalTransitionPlan candidate = new LocalTransitionPlan(
+                        TransitionKind.DIRECT_STEPPED,
+                        fromNode,
+                        toNode,
+                        startPoint,
+                        compactWaypoints(
+                                new LocalWaypoint(outsideStep, WaypointRole.PIVOT, ceilingAndWall),
+                                new LocalWaypoint(outsideRise, WaypointRole.PIVOT, ceilingWallFloor),
+                                new LocalWaypoint(outsideAlign, WaypointRole.PIVOT, floorOnly),
+                                new LocalWaypoint(outsideSettle, WaypointRole.PIVOT, floorOnly),
+                                new LocalWaypoint(targetPoint, WaypointRole.TARGET, floorOnly)
+                        )
+                );
+                if (edgeValidator.validate(world, body, candidate).valid()) {
+                    return candidate;
+                }
+
+                Vec3 outsideSweepFirst = withAxis(startPoint, lateralAxis, targetLateral);
+                Vec3 outsideStepAfterSweep = withAxis(outsideSweepFirst, moveAxis, outside);
+                Vec3 outsideRiseAfterSweep = withAxis(outsideStepAfterSweep, Direction.Axis.Y, targetPoint.y);
+                Vec3 outsideSettleAfterRise = withAxis(outsideRiseAfterSweep, moveAxis, targetMove);
+                candidate = new LocalTransitionPlan(
+                        TransitionKind.DIRECT_STEPPED,
+                        fromNode,
+                        toNode,
+                        startPoint,
+                        compactWaypoints(
+                                new LocalWaypoint(outsideSweepFirst, WaypointRole.PIVOT, ceilingAndWall),
+                                new LocalWaypoint(outsideStepAfterSweep, WaypointRole.PIVOT, ceilingAndWall),
+                                new LocalWaypoint(outsideRiseAfterSweep, WaypointRole.PIVOT, ceilingWallFloor),
+                                new LocalWaypoint(outsideSettleAfterRise, WaypointRole.PIVOT, floorOnly),
+                                new LocalWaypoint(targetPoint, WaypointRole.TARGET, floorOnly)
+                        )
+                );
+                if (edgeValidator.validate(world, body, candidate).valid()) {
+                    return candidate;
+                }
+
+                Vec3 outsideStepFirst = withAxis(startPoint, moveAxis, outside);
+                Vec3 outsideTraverse = withAxis(outsideStepFirst, moveAxis, targetMove);
+                Vec3 outsideRiseAfterTraverse = withAxis(outsideTraverse, Direction.Axis.Y, targetPoint.y);
+                Vec3 outsideLateralSettle = withAxis(outsideRiseAfterTraverse, lateralAxis, targetLateral);
+                candidate = new LocalTransitionPlan(
+                        TransitionKind.DIRECT_STEPPED,
+                        fromNode,
+                        toNode,
+                        startPoint,
+                        compactWaypoints(
+                                new LocalWaypoint(outsideStepFirst, WaypointRole.PIVOT, ceilingAndWall),
+                                new LocalWaypoint(outsideTraverse, WaypointRole.PIVOT, ceilingAndWall),
+                                new LocalWaypoint(outsideRiseAfterTraverse, WaypointRole.PIVOT, ceilingWallFloor),
+                                new LocalWaypoint(outsideLateralSettle, WaypointRole.PIVOT, floorOnly),
+                                new LocalWaypoint(targetPoint, WaypointRole.TARGET, floorOnly)
+                        )
+                );
+                if (edgeValidator.validate(world, body, candidate).valid()) {
+                    return candidate;
+                }
+            }
+        }
+
+        double[] handoffFractions = {1.0D, 0.65D, 0.35D};
+
+        for (double handoffFraction : handoffFractions) {
+            Vec3 traverse = withAxis(startPoint, moveAxis, lerp(axisValue(startPoint, moveAxis), axisValue(targetPoint, moveAxis), handoffFraction));
+            Vec3 rise = withAxis(traverse, Direction.Axis.Y, targetPoint.y);
+            Vec3 settle = withAxis(rise, moveAxis, axisValue(targetPoint, moveAxis));
+            LocalTransitionPlan candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(traverse, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(rise, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(settle, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, transitionSides)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+
+            if (Math.abs(axisValue(startPoint, lateralAxis) - axisValue(targetPoint, lateralAxis)) > AXIS_EPSILON) {
+                Vec3 sweep = withAxis(traverse, lateralAxis, axisValue(targetPoint, lateralAxis));
+                Vec3 sweepRise = withAxis(sweep, Direction.Axis.Y, targetPoint.y);
+                Vec3 sweepSettle = withAxis(sweepRise, moveAxis, axisValue(targetPoint, moveAxis));
+                candidate = new LocalTransitionPlan(
+                        TransitionKind.DIRECT_STEPPED,
+                        fromNode,
+                        toNode,
+                        startPoint,
+                        compactWaypoints(
+                                new LocalWaypoint(traverse, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweep, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweepRise, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweepSettle, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(targetPoint, WaypointRole.TARGET, transitionSides)
+                        )
+                );
+                if (edgeValidator.validate(world, body, candidate).valid()) {
+                    return candidate;
+                }
+
+                Vec3 sweepFirst = withAxis(startPoint, lateralAxis, axisValue(targetPoint, lateralAxis));
+                Vec3 sweepTraverse = withAxis(sweepFirst, moveAxis, axisValue(traverse, moveAxis));
+                Vec3 sweepFirstRise = withAxis(sweepTraverse, Direction.Axis.Y, targetPoint.y);
+                Vec3 sweepFirstSettle = withAxis(sweepFirstRise, moveAxis, axisValue(targetPoint, moveAxis));
+                candidate = new LocalTransitionPlan(
+                        TransitionKind.DIRECT_STEPPED,
+                        fromNode,
+                        toNode,
+                        startPoint,
+                        compactWaypoints(
+                                new LocalWaypoint(sweepFirst, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweepTraverse, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweepFirstRise, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(sweepFirstSettle, WaypointRole.PIVOT, transitionSides),
+                                new LocalWaypoint(targetPoint, WaypointRole.TARGET, transitionSides)
+                        )
+                );
+                if (edgeValidator.validate(world, body, candidate).valid()) {
+                    return candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    @Nullable
+    private LocalTransitionPlan resolveCeilingToFloorSameSupportExit(SurfaceWorldView world,
+                                                                     SurfaceTraversalBody body,
+                                                                     SurfacePathNode fromNode,
+                                                                     SurfacePathNode toNode,
+                                                                     Vec3 startPoint,
+                                                                     Vec3 targetPoint) {
+        if (!fromNode.pos().above().above().equals(toNode.pos())) {
+            return null;
+        }
+
+        BlockPos sharedSupport = fromNode.pos().relative(Direction.UP);
+        if (!sharedSupport.equals(toNode.pos().below())) {
+            return null;
+        }
+
+        EnumSet<Direction> transitionSides = EnumSet.of(Direction.UP, Direction.DOWN);
+        List<AABB> supportBoxes = SurfaceShapeGeometry.translatedBoxes(world, sharedSupport);
+        if (supportBoxes.isEmpty()) {
+            return null;
+        }
+
+        for (Direction direction : Direction.Plane.HORIZONTAL) {
+            Direction.Axis exitAxis = direction.getAxis();
+            int exitSign = exitAxis == Direction.Axis.X ? direction.getStepX() : direction.getStepZ();
+            Direction.Axis lateralAxis = exitAxis == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X;
+            double outside = exitSign > 0
+                    ? maxCoordinate(supportBoxes, exitAxis) + body.halfWidth() + 1.0E-3D
+                    : minCoordinate(supportBoxes, exitAxis) - body.halfWidth() - 1.0E-3D;
+
+            Vec3 stepOut = withAxis(startPoint, exitAxis, outside);
+            Vec3 climb = withAxis(stepOut, Direction.Axis.Y, targetPoint.y);
+            Vec3 align = withAxis(climb, lateralAxis, axisValue(targetPoint, lateralAxis));
+
+            LocalTransitionPlan candidate = new LocalTransitionPlan(
+                    TransitionKind.DIRECT_STEPPED,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    compactWaypoints(
+                            new LocalWaypoint(stepOut, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(climb, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(align, WaypointRole.PIVOT, transitionSides),
+                            new LocalWaypoint(targetPoint, WaypointRole.TARGET, transitionSides)
+                    )
+            );
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    @Nullable
+    private LocalTransitionPlan resolveCeilingUnderpassBypassPlan(SurfaceWorldView world,
+                                                                  SurfaceTraversalBody body,
+                                                                  SurfacePathNode fromNode,
+                                                                  SurfacePathNode toNode,
+                                                                  Vec3 startPoint,
+                                                                  Vec3 targetPoint) {
+        if (fromNode.side() != Direction.DOWN || toNode.side() != Direction.DOWN) {
+            return null;
+        }
+        if (fromNode.pos().getY() != toNode.pos().getY()) {
+            return null;
+        }
+
+        int dx = toNode.pos().getX() - fromNode.pos().getX();
+        int dz = toNode.pos().getZ() - fromNode.pos().getZ();
+        if ((dx == 0 && dz == 0) || (dx != 0 && dz != 0)) {
+            return null;
+        }
+
+        Direction direction = dx != 0
+                ? (dx > 0 ? Direction.EAST : Direction.WEST)
+                : (dz > 0 ? Direction.SOUTH : Direction.NORTH);
+        Direction.Axis moveAxis = direction.getAxis();
+        Direction.Axis lateralAxis = moveAxis == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X;
+        BlockPos firstBlockedFloor = fromNode.pos().relative(direction);
+        List<BlockPos> blockedFloorPositions = new ArrayList<>();
+        UnderpassCorridor corridor = null;
+        BlockPos cursor = firstBlockedFloor;
+        while (!cursor.equals(toNode.pos())) {
+            if (cursor.getY() != fromNode.pos().getY()) {
+                return null;
+            }
+
+            if (!isBlockedFloorNode(world, body, cursor)) {
+                return null;
+            }
+            UnderpassCorridor row = resolveUnderpassCorridor(world, body, cursor, moveAxis);
+            if (row == null) {
+                return null;
+            }
+            corridor = corridor == null ? row : corridor.intersect(row);
+            if (corridor == null) {
+                return null;
+            }
+
+            blockedFloorPositions.add(cursor);
+            cursor = cursor.relative(direction);
+        }
+
+        if (blockedFloorPositions.isEmpty()) {
+            return null;
+        }
+        if (isBlockedFloorNode(world, body, toNode.pos())) {
+            return null;
+        }
+
+        UnderpassCorridor firstRow = resolveUnderpassCorridor(world, body, blockedFloorPositions.get(0), moveAxis);
+        if (firstRow == null) {
+            return null;
+        }
+
+        List<AABB> targetSupportBoxes = SurfaceShapeGeometry.translatedBoxes(world, toNode.pos().below());
+        if (targetSupportBoxes.isEmpty()) {
+            return null;
+        }
+        double chosenLateral = clamp(
+                axisValue(midpoint(startPoint, targetPoint), lateralAxis),
+                corridor.minInside(),
+                corridor.maxInside()
+        );
+
+        int moveSign = direction == Direction.EAST || direction == Direction.SOUTH ? 1 : -1;
+        double entryBoundary = moveSign > 0
+                ? baseCoordinate(firstBlockedFloor, moveAxis)
+                : baseCoordinate(firstBlockedFloor, moveAxis) + 1.0D;
+        double entryMove = entryBoundary - moveSign * 1.0E-3D;
+        double targetMove = axisValue(targetPoint, moveAxis);
+        double targetLateral = axisValue(targetPoint, lateralAxis);
+        double underY = corridor.surfaceY() - body.halfHeight();
+
+        EnumSet<Direction> floorOnly = EnumSet.of(Direction.DOWN);
+        EnumSet<Direction> ceilingOnly = EnumSet.of(Direction.UP);
+        EnumSet<Direction> verticalTransitionSides = EnumSet.of(Direction.DOWN, Direction.UP);
+
+        Vec3 floorAlign = withAxis(startPoint, lateralAxis, chosenLateral);
+        Vec3 floorAdvance = withAxis(floorAlign, moveAxis, entryMove);
+        Vec3 floorAdvanceFirst = withAxis(startPoint, moveAxis, entryMove);
+        Vec3 floorAlignAfterAdvance = withAxis(floorAdvanceFirst, lateralAxis, chosenLateral);
+        Vec3 descend = withAxis(floorAdvance, Direction.Axis.Y, underY);
+        Vec3 descendAfterAdvance = withAxis(floorAlignAfterAdvance, Direction.Axis.Y, underY);
+        Vec3 underTraverse = withAxis(descend, moveAxis, targetMove);
+        Vec3 underTraverseAfterAdvance = withAxis(descendAfterAdvance, moveAxis, targetMove);
+        Vec3 rise = withAxis(underTraverse, Direction.Axis.Y, targetPoint.y);
+        Vec3 riseAfterAdvance = withAxis(underTraverseAfterAdvance, Direction.Axis.Y, targetPoint.y);
+        Vec3 settle = withAxis(rise, lateralAxis, targetLateral);
+        Vec3 settleAfterAdvance = withAxis(riseAfterAdvance, lateralAxis, targetLateral);
+
+        LocalTransitionPlan candidate = new LocalTransitionPlan(
+                TransitionKind.DIRECT_STEPPED,
+                fromNode,
+                toNode,
+                startPoint,
+                compactWaypoints(
+                        new LocalWaypoint(floorAlign, WaypointRole.PIVOT, floorOnly),
+                        new LocalWaypoint(floorAdvance, WaypointRole.PIVOT, floorOnly),
+                        new LocalWaypoint(descend, WaypointRole.PIVOT, verticalTransitionSides),
+                        new LocalWaypoint(underTraverse, WaypointRole.PIVOT, ceilingOnly),
+                        new LocalWaypoint(rise, WaypointRole.PIVOT, verticalTransitionSides),
+                        new LocalWaypoint(settle, WaypointRole.PIVOT, floorOnly),
+                        new LocalWaypoint(targetPoint, WaypointRole.TARGET, floorOnly)
+                )
+        );
+        if (edgeValidator.validate(world, body, candidate).valid()) {
+            return candidate;
+        }
+
+        candidate = new LocalTransitionPlan(
+                TransitionKind.DIRECT_STEPPED,
+                fromNode,
+                toNode,
+                startPoint,
+                compactWaypoints(
+                        new LocalWaypoint(floorAdvanceFirst, WaypointRole.PIVOT, floorOnly),
+                        new LocalWaypoint(floorAlignAfterAdvance, WaypointRole.PIVOT, floorOnly),
+                        new LocalWaypoint(descendAfterAdvance, WaypointRole.PIVOT, verticalTransitionSides),
+                        new LocalWaypoint(underTraverseAfterAdvance, WaypointRole.PIVOT, ceilingOnly),
+                        new LocalWaypoint(riseAfterAdvance, WaypointRole.PIVOT, verticalTransitionSides),
+                        new LocalWaypoint(settleAfterAdvance, WaypointRole.PIVOT, floorOnly),
+                        new LocalWaypoint(targetPoint, WaypointRole.TARGET, floorOnly)
+                )
+        );
+        if (edgeValidator.validate(world, body, candidate).valid()) {
+            return candidate;
+        }
+
+        double westOutside = firstRow.supportMin() - body.halfWidth() - 1.0E-3D;
+        double eastOutside = firstRow.supportMax() + body.halfWidth() + 1.0E-3D;
+        double startLateral = axisValue(startPoint, lateralAxis);
+        double westScore = Math.abs(startLateral - westOutside) + Math.abs(targetLateral - westOutside);
+        double eastScore = Math.abs(startLateral - eastOutside) + Math.abs(targetLateral - eastOutside);
+        int outsideSign = westScore <= eastScore ? -1 : 1;
+
+        double targetSupportMin = minCoordinate(targetSupportBoxes, lateralAxis);
+        double targetSupportMax = maxCoordinate(targetSupportBoxes, lateralAxis);
+        double exitOutside = outsideSign < 0
+                ? targetSupportMin - body.halfWidth() - 1.0E-3D
+                : targetSupportMax + body.halfWidth() + 1.0E-3D;
+        double entryOutside = outsideSign < 0 ? westOutside : eastOutside;
+        double firstBlockedMove = axisValue(blockCenter(blockedFloorPositions.get(0)), moveAxis);
+        Direction outsideDirection = sideForAxis(lateralAxis, outsideSign);
+        EnumSet<Direction> floorAndOutside = EnumSet.of(Direction.DOWN, outsideDirection);
+        EnumSet<Direction> ceilingAndOutside = EnumSet.of(Direction.UP, outsideDirection);
+        EnumSet<Direction> transitionSides = EnumSet.of(Direction.DOWN, Direction.UP, outsideDirection);
+
+        Vec3 sweepOut = withAxis(startPoint, lateralAxis, entryOutside);
+        Vec3 advanceOutside = withAxis(sweepOut, moveAxis, firstBlockedMove);
+        Vec3 descendOutside = withAxis(advanceOutside, Direction.Axis.Y, underY);
+        Vec3 underAlign = withAxis(descendOutside, lateralAxis, chosenLateral);
+        Vec3 underTraverseOutside = withAxis(underAlign, moveAxis, targetMove);
+        Vec3 exitSweep = withAxis(underTraverseOutside, lateralAxis, exitOutside);
+        Vec3 riseOutside = withAxis(exitSweep, Direction.Axis.Y, targetPoint.y);
+        Vec3 settleOutside = withAxis(riseOutside, lateralAxis, targetLateral);
+
+        candidate = new LocalTransitionPlan(
+                TransitionKind.DIRECT_STEPPED,
+                fromNode,
+                toNode,
+                startPoint,
+                compactWaypoints(
+                        new LocalWaypoint(sweepOut, WaypointRole.PIVOT, floorAndOutside),
+                        new LocalWaypoint(advanceOutside, WaypointRole.PIVOT, floorAndOutside),
+                        new LocalWaypoint(descendOutside, WaypointRole.PIVOT, transitionSides),
+                        new LocalWaypoint(underAlign, WaypointRole.PIVOT, ceilingOnly),
+                        new LocalWaypoint(underTraverseOutside, WaypointRole.PIVOT, ceilingOnly),
+                        new LocalWaypoint(exitSweep, WaypointRole.PIVOT, ceilingAndOutside),
+                        new LocalWaypoint(riseOutside, WaypointRole.PIVOT, transitionSides),
+                        new LocalWaypoint(settleOutside, WaypointRole.PIVOT, floorOnly),
+                        new LocalWaypoint(targetPoint, WaypointRole.TARGET, floorOnly)
+                )
+        );
+        if (edgeValidator.validate(world, body, candidate).valid()) {
+            return candidate;
+        }
+
+        Vec3 advanceFirst = withAxis(startPoint, moveAxis, firstBlockedMove);
+        Vec3 sweepOutAfterAdvance = withAxis(advanceFirst, lateralAxis, entryOutside);
+        Vec3 descendOutsideAfterAdvance = withAxis(sweepOutAfterAdvance, Direction.Axis.Y, underY);
+        Vec3 underAlignAfterAdvance = withAxis(descendOutsideAfterAdvance, lateralAxis, chosenLateral);
+        Vec3 underTraverseOutsideAfterAdvance = withAxis(underAlignAfterAdvance, moveAxis, targetMove);
+        Vec3 exitSweepAfterTraverse = withAxis(underTraverseOutsideAfterAdvance, lateralAxis, exitOutside);
+        Vec3 riseAfterTraverse = withAxis(exitSweepAfterTraverse, Direction.Axis.Y, targetPoint.y);
+        Vec3 settleAfterRise = withAxis(riseAfterTraverse, lateralAxis, targetLateral);
+
+        candidate = new LocalTransitionPlan(
+                TransitionKind.DIRECT_STEPPED,
+                fromNode,
+                toNode,
+                startPoint,
+                compactWaypoints(
+                        new LocalWaypoint(advanceFirst, WaypointRole.PIVOT, floorOnly),
+                        new LocalWaypoint(sweepOutAfterAdvance, WaypointRole.PIVOT, floorAndOutside),
+                        new LocalWaypoint(descendOutsideAfterAdvance, WaypointRole.PIVOT, transitionSides),
+                        new LocalWaypoint(underAlignAfterAdvance, WaypointRole.PIVOT, ceilingOnly),
+                        new LocalWaypoint(underTraverseOutsideAfterAdvance, WaypointRole.PIVOT, ceilingOnly),
+                        new LocalWaypoint(exitSweepAfterTraverse, WaypointRole.PIVOT, ceilingAndOutside),
+                        new LocalWaypoint(riseAfterTraverse, WaypointRole.PIVOT, transitionSides),
+                        new LocalWaypoint(settleAfterRise, WaypointRole.PIVOT, floorOnly),
+                        new LocalWaypoint(targetPoint, WaypointRole.TARGET, floorOnly)
+                )
+        );
+        return edgeValidator.validate(world, body, candidate).valid() ? candidate : null;
     }
 
     private LocalTransitionPlan resolveDirectPlan(SurfaceWorldView world,
@@ -107,6 +1500,18 @@ public class LocalTransitionResolver {
         LocalTransitionPlan surmountPlan = resolveBarrierSurmountPlan(world, body, fromNode, toNode, adjustedStartPoint, adjustedTargetPoint, allowedSides);
         if (surmountPlan != null) {
             return surmountPlan;
+        }
+
+        LocalTransitionPlan ceilingUnderpassBypassPlan = resolveCeilingUnderpassBypassPlan(
+                world,
+                body,
+                fromNode,
+                toNode,
+                adjustedStartPoint,
+                adjustedTargetPoint
+        );
+        if (ceilingUnderpassBypassPlan != null) {
+            return ceilingUnderpassBypassPlan;
         }
 
         LocalTransitionPlan lowClearanceStepPlan = resolveLowClearanceStepPlan(world, body, fromNode, toNode, adjustedStartPoint, adjustedTargetPoint, allowedSides);
@@ -168,6 +1573,79 @@ public class LocalTransitionResolver {
             );
             if (edgeValidator.validate(world, body, candidate).valid()) {
                 return candidate;
+            }
+        }
+
+        List<Direction.Axis> varyingAxes = orderedVaryingAxes(startPoint, targetPoint);
+        if (varyingAxes.size() >= 2) {
+            for (List<Direction.Axis> order : orderedAxisPermutations(varyingAxes)) {
+                LocalTransitionPlan candidate = buildBufferedSharedSupportCornerPlan(
+                        fromNode,
+                        toNode,
+                        startPoint,
+                        targetPoint,
+                        transitionSides,
+                        order
+                );
+                if (edgeValidator.validate(world, body, candidate).valid()) {
+                    return candidate;
+                }
+            }
+        }
+
+        if (isCeilingWallSharedSupportCorner(fromNode, toNode)) {
+            Direction.Axis freeAxis = freeAxis(fromNode.side(), toNode.side());
+            if (freeAxis != null) {
+                double startFree = axisValue(startPoint, freeAxis);
+                double targetFree = axisValue(targetPoint, freeAxis);
+                List<Direction.Axis> nonFreeAxes = new ArrayList<>();
+                for (Direction.Axis axis : orderedVaryingAxes(startPoint, targetPoint)) {
+                    if (axis != freeAxis) {
+                        nonFreeAxes.add(axis);
+                    }
+                }
+                for (double offset : cornerSweepOffsets(body)) {
+                    if (Math.abs(offset) <= AXIS_EPSILON) {
+                        continue;
+                    }
+                    Vec3 sweepOut = withAxis(startPoint, freeAxis, startFree + offset);
+                    if (samePoint(sweepOut, startPoint)) {
+                        continue;
+                    }
+                    for (List<Direction.Axis> order : orderedAxisPermutations(nonFreeAxes)) {
+                        List<LocalWaypoint> waypoints = new ArrayList<>();
+                        waypoints.add(new LocalWaypoint(sweepOut, WaypointRole.PIVOT, transitionSides));
+                        Vec3 current = sweepOut;
+                        for (Direction.Axis axis : order) {
+                            Vec3 next = withAxis(current, axis, axisValue(targetPoint, axis));
+                            if (!samePoint(current, next)) {
+                                waypoints.add(new LocalWaypoint(next, WaypointRole.PIVOT, transitionSides));
+                                current = next;
+                            }
+                        }
+                        Vec3 sweepBack = withAxis(current, freeAxis, targetFree);
+                        if (!samePoint(current, sweepBack)) {
+                            waypoints.add(new LocalWaypoint(sweepBack, WaypointRole.PIVOT, transitionSides));
+                            current = sweepBack;
+                        }
+                        if (!samePoint(current, targetPoint)) {
+                            waypoints.add(new LocalWaypoint(targetPoint, WaypointRole.TARGET, transitionSides));
+                        } else if (!waypoints.isEmpty()) {
+                            LocalWaypoint last = waypoints.remove(waypoints.size() - 1);
+                            waypoints.add(new LocalWaypoint(last.target(), WaypointRole.TARGET, transitionSides));
+                        }
+                        LocalTransitionPlan candidate = new LocalTransitionPlan(
+                                TransitionKind.SHARED_SUPPORT_CORNER,
+                                fromNode,
+                                toNode,
+                                startPoint,
+                                List.copyOf(waypoints)
+                        );
+                        if (edgeValidator.validate(world, body, candidate).valid()) {
+                            return candidate;
+                        }
+                    }
+                }
             }
         }
         return null;
@@ -735,7 +2213,21 @@ public class LocalTransitionResolver {
             addPivotCandidate(candidates, withAxis(base, freeAxis, max - quarter));
         }
 
+        if (isCeilingWallSharedSupportCorner(fromNode, toNode)) {
+            for (double offset : cornerSweepOffsets(body)) {
+                if (Math.abs(offset) <= AXIS_EPSILON) {
+                    continue;
+                }
+                addPivotCandidate(candidates, withAxis(base, freeAxis, midpointFree + offset));
+            }
+        }
+
         return List.copyOf(candidates);
+    }
+
+    private static boolean isCeilingWallSharedSupportCorner(SurfacePathNode fromNode, SurfacePathNode toNode) {
+        return (fromNode.side() == Direction.UP && toNode.side().getAxis() != Direction.Axis.Y)
+                || (toNode.side() == Direction.UP && fromNode.side().getAxis() != Direction.Axis.Y);
     }
 
     private static void addPivotCandidate(List<Vec3> candidates, @Nullable Vec3 candidate) {
@@ -821,6 +2313,39 @@ public class LocalTransitionResolver {
 
         return new LocalTransitionPlan(
                 TransitionKind.DIRECT_BUFFERED,
+                fromNode,
+                toNode,
+                startPoint,
+                waypoints
+        );
+    }
+
+    private static LocalTransitionPlan buildBufferedSharedSupportCornerPlan(SurfacePathNode fromNode,
+                                                                            SurfacePathNode toNode,
+                                                                            Vec3 startPoint,
+                                                                            Vec3 targetPoint,
+                                                                            EnumSet<Direction> transitionSides,
+                                                                            List<Direction.Axis> order) {
+        List<LocalWaypoint> waypoints = new ArrayList<>();
+        Vec3 current = startPoint;
+        for (Direction.Axis axis : order) {
+            Vec3 next = withAxis(current, axis, axisValue(targetPoint, axis));
+            if (!samePoint(current, next)) {
+                waypoints.add(new LocalWaypoint(next, WaypointRole.PIVOT, transitionSides));
+                current = next;
+            }
+        }
+        if (!samePoint(current, targetPoint)) {
+            waypoints.add(new LocalWaypoint(targetPoint, WaypointRole.TARGET, transitionSides));
+        } else if (!waypoints.isEmpty()) {
+            LocalWaypoint last = waypoints.remove(waypoints.size() - 1);
+            waypoints.add(new LocalWaypoint(last.target(), WaypointRole.TARGET, transitionSides));
+        } else {
+            waypoints.add(new LocalWaypoint(targetPoint, WaypointRole.TARGET, transitionSides));
+        }
+
+        return new LocalTransitionPlan(
+                TransitionKind.SHARED_SUPPORT_CORNER,
                 fromNode,
                 toNode,
                 startPoint,
@@ -918,8 +2443,104 @@ public class LocalTransitionResolver {
         };
     }
 
+    private static double supportExteriorCoordinate(List<AABB> supportBoxes,
+                                                    Direction wallSide,
+                                                    SurfaceTraversalBody body) {
+        Direction.Axis axis = wallSide.getAxis();
+        int outwardSign = switch (wallSide) {
+            case WEST, NORTH -> 1;
+            case EAST, SOUTH -> -1;
+            default -> 0;
+        };
+        double epsilon = 1.0E-3D;
+        return outwardSign > 0
+                ? maxCoordinate(supportBoxes, axis) + body.halfWidth() + epsilon
+                : minCoordinate(supportBoxes, axis) - body.halfWidth() - epsilon;
+    }
+
+    private boolean isBlockedFloorNode(SurfaceWorldView world,
+                                       SurfaceTraversalBody body,
+                                       BlockPos floorPos) {
+        if (!SurfaceShapeGeometry.supportsAttachmentFace(world, floorPos.below(), Direction.DOWN)) {
+            return true;
+        }
+
+        Vec3 anchor = targetPointResolver.resolveAnchorPoint(world, new SurfacePathNode(floorPos, Direction.DOWN), body);
+        return SurfaceShapeGeometry.collides(world, body.aabbAt(anchor));
+    }
+
+    @Nullable
+    private UnderpassCorridor resolveUnderpassCorridor(SurfaceWorldView world,
+                                                       SurfaceTraversalBody body,
+                                                       BlockPos floorPos,
+                                                       Direction.Axis moveAxis) {
+        BlockPos supportPos = floorPos.below();
+        if (!SurfaceShapeGeometry.hasBroadAttachmentFace(world, supportPos, Direction.UP)) {
+            return null;
+        }
+
+        Direction.Axis lateralAxis = moveAxis == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X;
+        double referenceSurface = SurfaceShapeGeometry.attachmentSurfaceCoordinate(world, supportPos, Direction.UP);
+        Direction positive = lateralAxis == Direction.Axis.X ? Direction.EAST : Direction.SOUTH;
+        Direction negative = lateralAxis == Direction.Axis.X ? Direction.WEST : Direction.NORTH;
+
+        BlockPos minSupport = supportPos;
+        while (SurfaceShapeGeometry.hasBroadAttachmentFace(world, minSupport.relative(negative), Direction.UP)
+                && Math.abs(SurfaceShapeGeometry.attachmentSurfaceCoordinate(world, minSupport.relative(negative), Direction.UP) - referenceSurface) <= AXIS_EPSILON) {
+            minSupport = minSupport.relative(negative);
+        }
+
+        BlockPos maxSupport = supportPos;
+        while (SurfaceShapeGeometry.hasBroadAttachmentFace(world, maxSupport.relative(positive), Direction.UP)
+                && Math.abs(SurfaceShapeGeometry.attachmentSurfaceCoordinate(world, maxSupport.relative(positive), Direction.UP) - referenceSurface) <= AXIS_EPSILON) {
+            maxSupport = maxSupport.relative(positive);
+        }
+
+        double supportMin = Double.POSITIVE_INFINITY;
+        double supportMax = Double.NEGATIVE_INFINITY;
+        for (BlockPos cursor = minSupport;; cursor = cursor.relative(positive)) {
+            List<AABB> boxes = SurfaceShapeGeometry.translatedBoxes(world, cursor);
+            if (boxes.isEmpty()) {
+                return null;
+            }
+            supportMin = Math.min(supportMin, minCoordinate(boxes, lateralAxis));
+            supportMax = Math.max(supportMax, maxCoordinate(boxes, lateralAxis));
+            if (cursor.equals(maxSupport)) {
+                break;
+            }
+        }
+
+        double minInside = supportMin + body.halfWidth();
+        double maxInside = supportMax - body.halfWidth();
+        if (minInside > maxInside + AXIS_EPSILON) {
+            return null;
+        }
+
+        double chosenLateral = clamp(axisValue(blockCenter(floorPos), lateralAxis), minInside, maxInside);
+        double moveCoordinate = axisValue(blockCenter(floorPos), moveAxis);
+        double underY = referenceSurface - body.halfHeight();
+        Vec3 anchor = switch (moveAxis) {
+            case X -> new Vec3(moveCoordinate, underY, chosenLateral);
+            case Z -> new Vec3(chosenLateral, underY, moveCoordinate);
+            case Y -> throw new IllegalStateException("underpass move axis cannot be vertical");
+        };
+        if (SurfaceShapeGeometry.collides(world, body.aabbAt(anchor))) {
+            return null;
+        }
+
+        return new UnderpassCorridor(minInside, maxInside, referenceSurface, supportMin, supportMax);
+    }
+
     private static double axisDelta(Vec3 from, Vec3 to, Direction.Axis axis) {
         return Math.abs(axisValue(from, axis) - axisValue(to, axis));
+    }
+
+    private static Vec3 blockCenter(BlockPos pos) {
+        return new Vec3(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D);
+    }
+
+    private static double clamp(double value, double min, double max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     private static double[] candidateLateralTargets(SurfaceWorldView world,
@@ -1032,6 +2653,39 @@ public class LocalTransitionResolver {
 
     private static double lerp(double start, double end, double t) {
         return start + (end - start) * t;
+    }
+
+    private static double[] cornerOvershoots(SurfaceTraversalBody body) {
+        double maxOvershoot = Math.min(0.6D, Math.max(0.15D, body.halfWidth() * 0.5D));
+        return distinctOffsets(0.0D, 0.05D, 0.1D, maxOvershoot);
+    }
+
+    private static double[] cornerSweepOffsets(SurfaceTraversalBody body) {
+        double sweep = Math.min(1.2D, Math.max(0.3D, body.halfWidth()));
+        double halfSweep = sweep * 0.5D;
+        return distinctOffsets(0.0D, 0.15D, -0.15D, halfSweep, -halfSweep, sweep, -sweep);
+    }
+
+    private static double[] distinctOffsets(double... values) {
+        List<Double> distinct = new ArrayList<>();
+        for (double value : values) {
+            boolean exists = false;
+            for (double existing : distinct) {
+                if (Math.abs(existing - value) <= AXIS_EPSILON) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                distinct.add(value);
+            }
+        }
+
+        double[] result = new double[distinct.size()];
+        for (int i = 0; i < distinct.size(); i++) {
+            result[i] = distinct.get(i);
+        }
+        return result;
     }
 
     private static boolean containsTraversableThinOccupant(SurfaceWorldView world, BlockPos pos) {
@@ -1182,6 +2836,29 @@ public class LocalTransitionResolver {
         }
 
         return new PanelTransitionContext(minCoordinate, maxCoordinate, topY, sourceCell);
+    }
+
+    private record UnderpassCorridor(double minInside,
+                                     double maxInside,
+                                     double surfaceY,
+                                     double supportMin,
+                                     double supportMax) {
+
+        @Nullable
+        private UnderpassCorridor intersect(UnderpassCorridor other) {
+            double mergedMinInside = Math.max(minInside, other.minInside);
+            double mergedMaxInside = Math.min(maxInside, other.maxInside);
+            if (mergedMinInside > mergedMaxInside + AXIS_EPSILON) {
+                return null;
+            }
+            return new UnderpassCorridor(
+                    mergedMinInside,
+                    mergedMaxInside,
+                    surfaceY,
+                    Math.min(supportMin, other.supportMin),
+                    Math.max(supportMax, other.supportMax)
+            );
+        }
     }
 
     private record PanelTransitionContext(double minCoordinate, double maxCoordinate, double topY, boolean sourceCell) {

@@ -39,6 +39,7 @@ import java.util.UUID;
 public final class SurfaceExecutionSimulationManager {
 
     private static final int PREVIEW_DURATION_TICKS = 60 * 20;
+    private static final int TRACE_PREVIEW_DURATION_TICKS = 15 * 20;
     private static final List<RunningSimulation> SIMULATIONS = new ArrayList<>();
 
     private SurfaceExecutionSimulationManager() {
@@ -57,12 +58,13 @@ public final class SurfaceExecutionSimulationManager {
             return StartResult.failure("无法解析起点或终点锚点: " + rawStart + " -> " + rawGoal);
         }
 
-        List<SurfacePathNode> plannedNodes = new ExecutionAwareSurfacePathPlanner(
+        ExecutionAwareSurfacePathPlanner executionAwarePlanner = new ExecutionAwareSurfacePathPlanner(
                 world,
                 body,
                 new LocalTransitionResolver(),
                 new SurfaceEdgeValidator()
-        ).findBetweenAnchors(resolvedStart, resolvedGoal);
+        );
+        List<SurfacePathNode> plannedNodes = executionAwarePlanner.findBetweenAnchors(resolvedStart, resolvedGoal);
         if (plannedNodes == null || plannedNodes.isEmpty()) {
             SurfacePathPlanner.PlannedSurfacePath planned = SurfacePathPlanner.findBestPath(
                     new SurfaceAStarPathFinder(),
@@ -70,10 +72,25 @@ public final class SurfaceExecutionSimulationManager {
                     resolvedStart,
                     resolvedGoal
             );
-            plannedNodes = planned == null ? null : planned.nodes();
+            plannedNodes = planned != null
+                    && (body.width() <= 2.0D || executionAwarePlanner.acceptsCandidatePath(planned.nodes()))
+                    ? planned.nodes()
+                    : null;
         }
 
         if (plannedNodes == null || plannedNodes.isEmpty()) {
+            ExecutionAwareSurfacePathPlanner.PlannerTraceSelection traceSelection =
+                    executionAwarePlanner.traceBestBetweenAnchors(resolvedStart, resolvedGoal);
+            if (traceSelection != null && !traceSelection.trace().expansions().isEmpty()) {
+                SurfacePlannerTracePreviewManager.addPreview(level, requesterId, traceSelection, body, TRACE_PREVIEW_DURATION_TICKS);
+                return StartResult.failure(
+                        "未找到可执行路径，已绘制 planner trace: "
+                                + traceSelection.startSide() + " -> " + traceSelection.goalSide()
+                                + " expansions=" + traceSelection.expansionCount()
+                                + " closest=" + String.format(Locale.ROOT, "%.2f", traceSelection.closestDistanceToGoal())
+                                + " colors=path(gold/orange), fail=magenta(low-clearance), violet(narrow detour), red(capped exit), cyan(false corridor)"
+                );
+            }
             return StartResult.failure("当前几何下未找到可执行路径: " + resolvedStart + " -> " + resolvedGoal);
         }
 

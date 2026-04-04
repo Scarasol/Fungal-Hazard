@@ -591,8 +591,11 @@ public final class TopLevelExecutionFixtureFactory {
         ));
         fixtures.put("top_v2_low_clearance_detour_replan_z", lowClearanceDetourReplanZ());
         fixtures.put("top_v2_low_clearance_detour_replan_x", lowClearanceDetourReplanX());
-        fixtures.put("top_v2_auto_world_change_local_recovery", TopLevelExecutionFixture.planned(
-                "top_v2_auto_world_change_local_recovery",
+        fixtures.put("top_v2_body_routing_small_shortcut_wide_detour_z", bodyRoutingSmallShortcutWideDetourZ());
+        fixtures.put("top_v2_body_routing_small_shortcut_wide_detour_x", bodyRoutingSmallShortcutWideDetourX());
+        fixtures.put("top_v2_body_routing_small_shortcut_two_wide_detour_z", bodyRoutingSmallShortcutTwoWideDetourZ());
+        fixtures.put("top_v2_auto_world_change_short_detour_replan", TopLevelExecutionFixture.planned(
+                "top_v2_auto_world_change_short_detour_replan",
                 MutableGridWorldView.builder()
                         .fill(0, 0, 0, 6, 0, 2)
                         .build(),
@@ -727,6 +730,57 @@ public final class TopLevelExecutionFixtureFactory {
                 new BlockPos(0, 1, 0),
                 Direction.DOWN,
                 new BlockPos(0, 2, 10),
+                Direction.DOWN
+        );
+    }
+
+    private static TopLevelExecutionFixture bodyRoutingSmallShortcutWideDetourZ() {
+        return TopLevelExecutionFixture.planned(
+                "top_v2_body_routing_small_shortcut_wide_detour_z",
+                ShapeGridWorldView.builder()
+                        .fillFull(0, 0, 0, 0, 0, 8)
+                        .fillFull(1, 0, 2, 3, 0, 6)
+                        .block(0, 1, 3, PartialBlockType.TOP_SLAB)
+                        .block(0, 1, 4, PartialBlockType.TOP_SLAB)
+                        .block(0, 1, 5, PartialBlockType.TOP_SLAB)
+                        .build(),
+                new BlockPos(0, 1, 0),
+                Direction.DOWN,
+                new BlockPos(0, 1, 8),
+                Direction.DOWN
+        );
+    }
+
+    private static TopLevelExecutionFixture bodyRoutingSmallShortcutWideDetourX() {
+        return TopLevelExecutionFixture.planned(
+                "top_v2_body_routing_small_shortcut_wide_detour_x",
+                ShapeGridWorldView.builder()
+                        .fillFull(0, 0, 0, 8, 0, 0)
+                        .fillFull(2, 0, 1, 6, 0, 3)
+                        .block(3, 1, 0, PartialBlockType.TOP_SLAB)
+                        .block(4, 1, 0, PartialBlockType.TOP_SLAB)
+                        .block(5, 1, 0, PartialBlockType.TOP_SLAB)
+                        .build(),
+                new BlockPos(0, 1, 0),
+                Direction.DOWN,
+                new BlockPos(8, 1, 0),
+                Direction.DOWN
+        );
+    }
+
+    private static TopLevelExecutionFixture bodyRoutingSmallShortcutTwoWideDetourZ() {
+        return TopLevelExecutionFixture.planned(
+                "top_v2_body_routing_small_shortcut_two_wide_detour_z",
+                ShapeGridWorldView.builder()
+                        .fillFull(0, 0, 0, 0, 0, 8)
+                        .fillFull(1, 0, 2, 2, 0, 6)
+                        .block(0, 1, 3, PartialBlockType.TOP_SLAB)
+                        .block(0, 1, 4, PartialBlockType.TOP_SLAB)
+                        .block(0, 1, 5, PartialBlockType.TOP_SLAB)
+                        .build(),
+                new BlockPos(0, 1, 0),
+                Direction.DOWN,
+                new BlockPos(0, 1, 8),
                 Direction.DOWN
         );
     }
