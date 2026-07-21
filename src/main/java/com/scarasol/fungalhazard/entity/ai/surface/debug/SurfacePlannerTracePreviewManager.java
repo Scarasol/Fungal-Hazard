@@ -42,6 +42,7 @@ public final class SurfacePlannerTracePreviewManager {
             new Vector3f(1.0f, 0.68f, 0.18f)
     };
 
+    private static final Vector3f EDGE_COLLISION_COLOR = new Vector3f(1.0f, 0.45f, 0.0f);
     private static final Vector3f LOW_CLEARANCE_COLOR = new Vector3f(1.0f, 0.0f, 0.85f);
     private static final Vector3f NARROW_DETOUR_COLOR = new Vector3f(0.45f, 0.0f, 1.0f);
     private static final Vector3f CAPPED_EXIT_COLOR = new Vector3f(1.0f, 0.08f, 0.08f);
@@ -319,6 +320,7 @@ public final class SurfacePlannerTracePreviewManager {
             return SEARCH_EXHAUSTED_COLOR;
         }
         return switch (category) {
+            case EDGE_COLLISION -> EDGE_COLLISION_COLOR;
             case LOW_CLEARANCE -> LOW_CLEARANCE_COLOR;
             case NARROW_DETOUR -> NARROW_DETOUR_COLOR;
             case CAPPED_EXIT -> CAPPED_EXIT_COLOR;

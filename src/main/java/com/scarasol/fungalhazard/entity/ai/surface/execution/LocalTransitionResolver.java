@@ -93,6 +93,35 @@ public class LocalTransitionResolver {
         return null;
     }
 
+    public String explainResolveFailure(SurfaceWorldView world,
+                                        SurfaceTraversalBody body,
+                                        SurfacePathNode fromNode,
+                                        SurfacePathNode toNode) {
+        Vec3 startPoint = targetPointResolver.resolveAnchorPoint(world, fromNode, body);
+        Vec3 targetPoint = targetPointResolver.resolveAnchorPoint(world, toNode, body);
+
+        if (fromNode.side() == toNode.side()) {
+            return explainDirectPlanFailure(world, body, fromNode, toNode, startPoint, targetPoint);
+        }
+
+        if (fromNode.pos().equals(toNode.pos())) {
+            Vec3 pivot = targetPointResolver.resolveSameCellPivot(world, body, fromNode, toNode);
+            return pivot == null ? "same-cell-pivot-null" : "same-cell-switch-unresolved";
+        }
+
+        String ceilingTransferFailure = explainCeilingUnderpassTransferFailure(world, body, fromNode, toNode, startPoint, targetPoint);
+        if (ceilingTransferFailure != null) {
+            return ceilingTransferFailure;
+        }
+
+        BlockPos sharedSupport = fromNode.pos().relative(fromNode.side());
+        if (sharedSupport.equals(toNode.pos().relative(toNode.side())) && fromNode.side().getAxis() != toNode.side().getAxis()) {
+            return explainSharedSupportCornerFailure(world, body, sharedSupport, fromNode, toNode, startPoint, targetPoint);
+        }
+
+        return "unsupported-topology";
+    }
+
     @Nullable
     private LocalTransitionPlan resolveCeilingUnderpassTransferPlan(SurfaceWorldView world,
                                                                     SurfaceTraversalBody body,
@@ -127,6 +156,43 @@ public class LocalTransitionResolver {
                 return sameSupportExit;
             }
             return resolveCeilingToFloorUnderpassExit(world, body, fromNode, toNode, startPoint, targetPoint);
+        }
+        return null;
+    }
+
+    @Nullable
+    private String explainCeilingUnderpassTransferFailure(SurfaceWorldView world,
+                                                          SurfaceTraversalBody body,
+                                                          SurfacePathNode fromNode,
+                                                          SurfacePathNode toNode,
+                                                          Vec3 startPoint,
+                                                          Vec3 targetPoint) {
+        if (fromNode.side() == Direction.UP && toNode.side().getAxis() != Direction.Axis.Y) {
+            BlockPos sharedSupport = fromNode.pos().relative(fromNode.side());
+            if (!sharedSupport.equals(toNode.pos().relative(toNode.side()))) {
+                return "ceiling-to-wall-different-support";
+            }
+            return "ceiling-to-wall-no-candidate";
+        }
+        if (toNode.side() == Direction.UP && fromNode.side().getAxis() != Direction.Axis.Y) {
+            return "wall-to-ceiling-no-candidate";
+        }
+        if (fromNode.side() == Direction.DOWN && toNode.side() == Direction.UP) {
+            return "floor-to-underpass-entry-no-candidate";
+        }
+        if (fromNode.side() == Direction.UP && toNode.side() == Direction.DOWN) {
+            LocalTransitionPlan sameSupportExit = resolveCeilingToFloorSameSupportExit(
+                    world,
+                    body,
+                    fromNode,
+                    toNode,
+                    startPoint,
+                    targetPoint
+            );
+            if (sameSupportExit != null) {
+                return "underpass-exit-unresolved";
+            }
+            return "underpass-exit-no-candidate";
         }
         return null;
     }
@@ -1537,7 +1603,7 @@ public class LocalTransitionResolver {
 
         List<Direction.Axis> varyingAxes = orderedVaryingAxes(adjustedStartPoint, adjustedTargetPoint);
         if (varyingAxes.size() < 2) {
-            return directPlan;
+            return null;
         }
 
         for (List<Direction.Axis> order : orderedAxisPermutations(varyingAxes)) {
@@ -1547,7 +1613,45 @@ public class LocalTransitionResolver {
             }
         }
 
-        return directPlan;
+        return null;
+    }
+
+    private String explainDirectPlanFailure(SurfaceWorldView world,
+                                            SurfaceTraversalBody body,
+                                            SurfacePathNode fromNode,
+                                            SurfacePathNode toNode,
+                                            Vec3 startPoint,
+                                            Vec3 targetPoint) {
+        EnumSet<Direction> allowedSides = EnumSet.of(fromNode.side());
+        List<LocalTransitionPlan> candidates = new ArrayList<>();
+        candidates.add(new LocalTransitionPlan(
+                TransitionKind.DIRECT,
+                fromNode,
+                toNode,
+                startPoint,
+                List.of(new LocalWaypoint(targetPoint, WaypointRole.DIRECT, allowedSides))
+        ));
+
+        List<Direction.Axis> varyingAxes = orderedVaryingAxes(startPoint, targetPoint);
+        if (varyingAxes.size() >= 2) {
+            for (List<Direction.Axis> order : orderedAxisPermutations(varyingAxes)) {
+                candidates.add(buildBufferedDirectPlan(fromNode, toNode, startPoint, targetPoint, allowedSides, order));
+            }
+        }
+
+        List<String> failures = new ArrayList<>();
+        for (int i = 0; i < candidates.size(); i++) {
+            LocalTransitionPlan candidate = candidates.get(i);
+            SurfaceEdgeValidator.ValidationResult result = edgeValidator.validate(world, body, candidate);
+            if (result.valid()) {
+                return "direct-plan-has-valid-candidate";
+            }
+            if (failures.size() < 8) {
+                failures.add("#" + i + ":" + candidate.kind() + ":" + result.failureKind() + ":" + result.message());
+            }
+        }
+
+        return "direct-plan-no-candidate candidates=" + candidates.size() + " failures=[" + String.join(" | ", failures) + "]";
     }
 
     @Nullable
@@ -1558,10 +1662,52 @@ public class LocalTransitionResolver {
                                                                SurfacePathNode toNode,
                                                                Vec3 startPoint,
                                                                Vec3 targetPoint) {
+        for (LocalTransitionPlan candidate : sharedSupportCornerCandidates(world, body, sharedSupport, fromNode, toNode, startPoint, targetPoint)) {
+            if (edgeValidator.validate(world, body, candidate).valid()) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private String explainSharedSupportCornerFailure(SurfaceWorldView world,
+                                                     SurfaceTraversalBody body,
+                                                     BlockPos sharedSupport,
+                                                     SurfacePathNode fromNode,
+                                                     SurfacePathNode toNode,
+                                                     Vec3 startPoint,
+                                                     Vec3 targetPoint) {
+        List<LocalTransitionPlan> candidates = sharedSupportCornerCandidates(world, body, sharedSupport, fromNode, toNode, startPoint, targetPoint);
+        if (candidates.isEmpty()) {
+            return "shared-support-corner-no-candidates-generated";
+        }
+
+        List<String> failures = new ArrayList<>();
+        for (int i = 0; i < candidates.size(); i++) {
+            SurfaceEdgeValidator.ValidationResult result = edgeValidator.validate(world, body, candidates.get(i));
+            if (result.valid()) {
+                return "shared-support-corner-has-valid-candidate";
+            }
+            if (failures.size() < 6) {
+                failures.add("#" + i + ":" + result.failureKind() + ":" + result.message());
+            }
+        }
+
+        return "shared-support-corner-no-candidate candidates=" + candidates.size() + " failures=[" + String.join(" | ", failures) + "]";
+    }
+
+    private List<LocalTransitionPlan> sharedSupportCornerCandidates(SurfaceWorldView world,
+                                                                    SurfaceTraversalBody body,
+                                                                    BlockPos sharedSupport,
+                                                                    SurfacePathNode fromNode,
+                                                                    SurfacePathNode toNode,
+                                                                    Vec3 startPoint,
+                                                                    Vec3 targetPoint) {
+        List<LocalTransitionPlan> candidates = new ArrayList<>();
         EnumSet<Direction> transitionSides = EnumSet.of(fromNode.side(), toNode.side());
         List<Vec3> pivotCandidates = sharedSupportPivotCandidates(world, body, sharedSupport, fromNode, toNode, startPoint, targetPoint);
         for (Vec3 pivot : pivotCandidates) {
-            LocalTransitionPlan candidate = new LocalTransitionPlan(
+            candidates.add(new LocalTransitionPlan(
                     TransitionKind.SHARED_SUPPORT_CORNER,
                     fromNode,
                     toNode,
@@ -1570,26 +1716,20 @@ public class LocalTransitionResolver {
                             new LocalWaypoint(pivot, WaypointRole.PIVOT, transitionSides),
                             new LocalWaypoint(targetPoint, WaypointRole.TARGET, transitionSides)
                     )
-            );
-            if (edgeValidator.validate(world, body, candidate).valid()) {
-                return candidate;
-            }
+            ));
         }
 
         List<Direction.Axis> varyingAxes = orderedVaryingAxes(startPoint, targetPoint);
         if (varyingAxes.size() >= 2) {
             for (List<Direction.Axis> order : orderedAxisPermutations(varyingAxes)) {
-                LocalTransitionPlan candidate = buildBufferedSharedSupportCornerPlan(
+                candidates.add(buildBufferedSharedSupportCornerPlan(
                         fromNode,
                         toNode,
                         startPoint,
                         targetPoint,
                         transitionSides,
                         order
-                );
-                if (edgeValidator.validate(world, body, candidate).valid()) {
-                    return candidate;
-                }
+                ));
             }
         }
 
@@ -1641,14 +1781,12 @@ public class LocalTransitionResolver {
                                 startPoint,
                                 List.copyOf(waypoints)
                         );
-                        if (edgeValidator.validate(world, body, candidate).valid()) {
-                            return candidate;
-                        }
+                        candidates.add(candidate);
                     }
                 }
             }
         }
-        return null;
+        return List.copyOf(candidates);
     }
 
     @Nullable

@@ -77,14 +77,14 @@ public class TargetPointResolver {
                 minimums[0],
                 maximums[0],
                 axisHalfExtent(body, freeAxes[0]),
-                side == Direction.UP
+                false
         );
         double[] secondAxisCandidates = anchorAxisCandidates(
                 axisValue(fallbackPoint, freeAxes[1]),
                 minimums[1],
                 maximums[1],
                 axisHalfExtent(body, freeAxes[1]),
-                side == Direction.UP
+                false
         );
         for (double firstAxisCandidate : firstAxisCandidates) {
             for (double secondAxisCandidate : secondAxisCandidates) {

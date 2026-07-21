@@ -18,7 +18,15 @@ public final class TopLevelExecutionDiagnosticSupport {
                                                            TopLevelExecutionPathSource pathSource,
                                                            List<SurfacePathNode> resolvedPath,
                                                            List<SurfacePathNode> referencePath) {
-        return diagnostics(world, body, pathSource, resolvedPath, referencePath, TopLevelExecutionDiagnostics.PlannerTraceSummary.empty());
+        return diagnostics(
+                world,
+                body,
+                pathSource,
+                resolvedPath,
+                referencePath,
+                TopLevelExecutionDiagnostics.PlannerDecisionSummary.empty(),
+                TopLevelExecutionDiagnostics.PlannerTraceSummary.empty()
+        );
     }
 
     public static TopLevelExecutionDiagnostics diagnostics(SurfaceWorldView world,
@@ -26,6 +34,7 @@ public final class TopLevelExecutionDiagnosticSupport {
                                                            TopLevelExecutionPathSource pathSource,
                                                            List<SurfacePathNode> resolvedPath,
                                                            List<SurfacePathNode> referencePath,
+                                                           TopLevelExecutionDiagnostics.PlannerDecisionSummary plannerDecision,
                                                            TopLevelExecutionDiagnostics.PlannerTraceSummary plannerTrace) {
         SurfacePathExecutionAnalyzer analyzer = new SurfacePathExecutionAnalyzer();
         PathProbe resolvedProbe = probe(world, body, resolvedPath, pathSource);
@@ -45,8 +54,10 @@ public final class TopLevelExecutionDiagnosticSupport {
                 referenceProbe.executable(),
                 referenceProbe.message(),
                 resolvedProbe.available() && referenceProbe.available() && resolvedProbe.signature().equals(referenceProbe.signature()),
+                plannerDecision,
                 plannerTrace,
-                TopLevelExecutionDiagnostics.TimingSummary.empty()
+                TopLevelExecutionDiagnostics.TimingSummary.empty(),
+                List.of()
         );
     }
 

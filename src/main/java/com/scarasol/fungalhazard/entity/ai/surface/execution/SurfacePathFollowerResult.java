@@ -2,6 +2,8 @@ package com.scarasol.fungalhazard.entity.ai.surface.execution;
 
 import net.minecraft.world.phys.Vec3;
 
+import java.util.List;
+
 public record SurfacePathFollowerResult(
         SurfacePathFollowerStatus status,
         boolean success,
@@ -14,6 +16,7 @@ public record SurfacePathFollowerResult(
         int recoveryCount,
         int replanCount,
         Vec3 finalPosition,
-        String message
+        String message,
+        List<String> executionTrace
 ) {
 }

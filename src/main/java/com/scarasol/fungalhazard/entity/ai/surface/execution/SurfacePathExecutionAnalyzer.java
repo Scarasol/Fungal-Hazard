@@ -32,7 +32,12 @@ public class SurfacePathExecutionAnalyzer {
 
             LocalTransitionPlan plan = transitionResolver.resolve(world, body, fromNode, toNode);
             if (plan == null) {
-                return PathAnalysis.failure(i - 1, plans, "unsupported transition from " + fromNode + " to " + toNode);
+                return PathAnalysis.failure(
+                        i - 1,
+                        plans,
+                        "unsupported transition from " + fromNode + " to " + toNode
+                                + " [" + transitionResolver.explainResolveFailure(world, body, fromNode, toNode) + "]"
+                );
             }
 
             plans.add(plan);

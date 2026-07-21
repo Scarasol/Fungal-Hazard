@@ -126,7 +126,7 @@ public final class SurfaceShapeGeometry {
     }
 
     public static boolean collides(SurfaceWorldView world, AABB box) {
-        return !collectCollidingBoxes(world, box).isEmpty();
+        return world.collides(box);
     }
 
     public static List<AABB> collectCollidingBoxes(SurfaceWorldView world, AABB box) {

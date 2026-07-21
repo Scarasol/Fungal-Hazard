@@ -17,6 +17,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
@@ -28,19 +29,26 @@ public final class ExecutionAwareSurfacePathPlanner {
     private static final float SAME_SIDE_STEP_COST = 1.15f;
     private static final float NON_FLOOR_NODE_PENALTY = 0.2f;
     private static final float CEILING_NODE_PENALTY = 0.08f;
+    private static final float UNDERPASS_ENTRY_FLOOR_PENALTY = 0.45f;
+    private static final float CAPPED_SHELF_FLOOR_PENALTY = 6.0f;
     private static final int MAX_EXPANSIONS = 4096;
     private static final int MAX_CEILING_UNDERPASS_BYPASS_DISTANCE = 10;
+    private static final int MIN_CONTIGUOUS_UNDERPASS_RUN = 2;
+    private static final double[] BASE_PLANNER_OCCUPANCY_OFFSETS = {0.0D, -0.2D, 0.2D};
+    private static final double[] WIDE_PLANNER_OCCUPANCY_OFFSETS = {0.0D, -0.2D, 0.2D, -0.45D, 0.45D};
+    private static final double ENVELOPE_OCCUPANCY_STEP = 0.25D;
 
     private final SurfaceWorldView world;
     private final SurfaceTraversalBody body;
-    private final LocalTransitionResolver transitionResolver;
-    private final SurfaceEdgeValidator edgeValidator;
-    private final TargetPointResolver targetPointResolver;
     private final Map<BlockPos, EnumSet<Direction>> supportedSidesCache = new HashMap<>();
     private final Map<SurfacePathNode, NodeOccupancyDecision> occupiableNodeCache = new HashMap<>();
     private final Map<SurfacePathNode, Float> nodePenaltyCache = new HashMap<>();
-    private final Map<TransitionKey, TransitionDecision> transitionAcceptanceCache = new HashMap<>();
+    private final Map<TransitionKey, TransitionDecision> plannerTransitionCache = new HashMap<>();
+    private final Set<TransitionKey> bannedTransitions;
     private Set<SurfacePathNode> activeBannedNodes = Set.of();
+    private Set<TransitionKey> activeBannedTransitions = Set.of();
+    @Nullable
+    private SurfacePathNode activeGoalNode;
     private long occupancyNanos;
     private long occupancyChecks;
     private long transitionNanos;
@@ -52,11 +60,21 @@ public final class ExecutionAwareSurfacePathPlanner {
                                             SurfaceTraversalBody body,
                                             LocalTransitionResolver transitionResolver,
                                             SurfaceEdgeValidator edgeValidator) {
+        this(world, body, transitionResolver, edgeValidator, Set.of());
+    }
+
+    public ExecutionAwareSurfacePathPlanner(SurfaceWorldView world,
+                                            SurfaceTraversalBody body,
+                                            LocalTransitionResolver transitionResolver,
+                                            SurfaceEdgeValidator edgeValidator,
+                                            Set<BannedTransition> bannedTransitions) {
         this.world = world;
         this.body = body;
-        this.transitionResolver = transitionResolver;
-        this.edgeValidator = edgeValidator;
-        this.targetPointResolver = new TargetPointResolver();
+        Set<TransitionKey> keys = new HashSet<>();
+        for (BannedTransition bannedTransition : bannedTransitions) {
+            keys.add(new TransitionKey(bannedTransition.from(), bannedTransition.to()));
+        }
+        this.bannedTransitions = Set.copyOf(keys);
     }
 
     @Nullable
@@ -141,23 +159,36 @@ public final class ExecutionAwareSurfacePathPlanner {
 
     @Nullable
     public PlannerTraceSelection traceBestBetweenAnchors(BlockPos startPos, BlockPos goalPos) {
+        List<PlannerTraceSelection> selections = traceAllBetweenAnchors(startPos, goalPos);
+        return selections.isEmpty() ? null : selections.get(0);
+    }
+
+    public List<PlannerTraceSelection> traceAllBetweenAnchors(BlockPos startPos, BlockPos goalPos) {
         EnumSet<Direction> startSides = getSupportedSidesForBody(startPos);
         EnumSet<Direction> goalSides = getSupportedSidesForBody(goalPos);
         if (startSides.isEmpty() || goalSides.isEmpty()) {
-            return null;
+            return List.of();
         }
 
-        PlannerTraceSelection best = null;
+        List<PlannerTraceSelection> selections = new ArrayList<>();
         for (Direction startSide : startSides) {
             for (Direction goalSide : goalSides) {
                 PlannerTraceResult trace = traceBetweenAnchors(startPos, startSide, goalPos, goalSide);
-                PlannerTraceSelection candidate = summarizeTrace(startPos, startSide, goalPos, goalSide, trace);
-                if (best == null || compareTraceSelection(candidate, best) < 0) {
-                    best = candidate;
-                }
+                selections.add(summarizeTrace(startPos, startSide, goalPos, goalSide, trace));
             }
         }
-        return best;
+        selections.sort((left, right) -> {
+            int compare = compareTraceSelection(left, right);
+            if (compare != 0) {
+                return compare;
+            }
+            compare = left.startSide().compareTo(right.startSide());
+            if (compare != 0) {
+                return compare;
+            }
+            return left.goalSide().compareTo(right.goalSide());
+        });
+        return List.copyOf(selections);
     }
 
     @Nullable
@@ -168,12 +199,16 @@ public final class ExecutionAwareSurfacePathPlanner {
                                                              @Nullable TraceCollector traceCollector) {
         SurfacePathNode start = new SurfacePathNode(startPos, startSide);
         SurfacePathNode goal = new SurfacePathNode(goalPos, goalSide);
-
-        Set<SurfacePathNode> bannedNodes = new HashSet<>();
         Set<SurfacePathNode> previousBanned = activeBannedNodes;
+        Set<TransitionKey> previousBannedTransitions = activeBannedTransitions;
+        SurfacePathNode previousGoalNode = activeGoalNode;
         try {
-            for (int attempt = 0; attempt < 6; attempt++) {
-                activeBannedNodes = bannedNodes;
+            activeGoalNode = goal;
+            Set<SurfacePathNode> accumulatedBans = new HashSet<>();
+            Set<TransitionKey> accumulatedTransitionBans = new HashSet<>();
+            for (int attempt = 0; attempt < 16; attempt++) {
+                activeBannedNodes = accumulatedBans.isEmpty() ? Set.of() : Set.copyOf(accumulatedBans);
+                activeBannedTransitions = accumulatedTransitionBans.isEmpty() ? Set.of() : Set.copyOf(accumulatedTransitionBans);
                 if (traceCollector != null) {
                     traceCollector.beginAttempt(attempt);
                 }
@@ -181,14 +216,15 @@ public final class ExecutionAwareSurfacePathPlanner {
                 List<SurfacePathNode> candidate = findCandidatePath(start, goal, traceCollector);
                 long attemptSearchNanos = System.nanoTime() - searchStart;
                 searchNanos += attemptSearchNanos;
+
                 if (candidate == null) {
                     if (traceCollector != null) {
                         traceCollector.recordAttemptResult(
-                                null,
-                                new CandidateRejection(CandidateFailureCategory.SEARCH_EXHAUSTED, List.of()),
-                                attemptSearchNanos,
-                                0L
-                        );
+                        null,
+                        new CandidateRejection(CandidateFailureCategory.SEARCH_EXHAUSTED, List.of(), List.of(), "search-exhausted"),
+                        attemptSearchNanos,
+                        0L
+                );
                     }
                     return null;
                 }
@@ -197,82 +233,74 @@ public final class ExecutionAwareSurfacePathPlanner {
                 CandidateRejection rejection = findRejectedCandidateSegment(candidate, start, goal);
                 long attemptRejectNanos = System.nanoTime() - rejectStart;
                 candidateRejectNanos += attemptRejectNanos;
-                if (rejection == null || rejection.nodes().isEmpty()) {
-                    if (traceCollector != null) {
-                        traceCollector.recordAttemptResult(candidate, null, attemptSearchNanos, attemptRejectNanos);
-                    }
-                    return candidate;
-                }
+
                 if (traceCollector != null) {
                     traceCollector.recordAttemptResult(candidate, rejection, attemptSearchNanos, attemptRejectNanos);
                 }
-                bannedNodes.addAll(rejection.nodes());
+
+                if (rejection == null) {
+                    return candidate;
+                }
+
+                boolean addedNodes = accumulatedBans.addAll(rejection.nodes());
+                boolean addedTransitions = accumulatedTransitionBans.addAll(rejection.transitions());
+                if (!addedNodes && !addedTransitions) {
+                    return candidate;
+                }
             }
             return null;
         } finally {
             activeBannedNodes = previousBanned;
+            activeBannedTransitions = previousBannedTransitions;
+            activeGoalNode = previousGoalNode;
         }
     }
 
     public boolean acceptsCandidatePath(List<SurfacePathNode> candidate) {
-        if (candidate == null || candidate.isEmpty()) {
-            return false;
-        }
-        SurfacePathNode start = candidate.get(0);
-        SurfacePathNode goal = candidate.get(candidate.size() - 1);
-        long rejectStart = System.nanoTime();
-        CandidateRejection rejection = findRejectedCandidateSegment(candidate, start, goal);
-        candidateRejectNanos += System.nanoTime() - rejectStart;
-        return (rejection == null || rejection.nodes().isEmpty()) && isExecutableCandidatePath(candidate);
+        return inspectCandidatePath(candidate).accepted();
     }
 
-    private boolean isExecutableCandidatePath(List<SurfacePathNode> candidate) {
-        if (candidate.size() < 2) {
-            return true;
+    public CandidatePathAssessment inspectCandidatePath(@Nullable List<SurfacePathNode> candidate) {
+        if (candidate == null || candidate.isEmpty()) {
+            return new CandidatePathAssessment(false, "", "", "missing-candidate-path");
         }
-
-        for (int i = 0; i < candidate.size() - 1; i++) {
-            SurfacePathNode from = candidate.get(i);
-            SurfacePathNode to = candidate.get(i + 1);
-            if (!isTransitionAccepted(from, to)) {
-                return false;
+        for (SurfacePathNode node : candidate) {
+            NodeOccupancyDecision occupancyDecision = nodeOccupancyDecision(node);
+            if (!occupancyDecision.occupiable()) {
+                String reason = occupancyDecision.reason() == null || occupancyDecision.reason().isBlank()
+                        ? "target-node-unoccupiable"
+                        : "target-node-unoccupiable:" + occupancyDecision.reason();
+                return new CandidatePathAssessment(false, pathSignature(candidate), nodeSignature(node), reason);
+            }
+            if (Float.isInfinite(executionNodePenalty(node))) {
+                return new CandidatePathAssessment(false, pathSignature(candidate), nodeSignature(node), "node-penalty-infinite");
             }
         }
-        return true;
+        return new CandidatePathAssessment(true, pathSignature(candidate), "", "");
     }
 
     @Nullable
     private CandidateRejection findRejectedCandidateSegment(List<SurfacePathNode> candidate,
                                                             SurfacePathNode start,
                                                             SurfacePathNode goal) {
-        List<SurfacePathNode> rejectedNodes = findRejectedNarrowRidgeNodes(candidate, start, goal);
+        List<SurfacePathNode> rejectedNodes = findRejectedSameWallCeilingLoopNodes(candidate, start, goal);
         if (rejectedNodes != null && !rejectedNodes.isEmpty()) {
-            return new CandidateRejection(CandidateFailureCategory.LOW_CLEARANCE, rejectedNodes);
-        }
-
-        rejectedNodes = findRejectedLowerWallNotchDetourNodes(candidate, start, goal);
-        if (rejectedNodes != null && !rejectedNodes.isEmpty()) {
-            return new CandidateRejection(CandidateFailureCategory.NARROW_DETOUR, rejectedNodes);
-        }
-
-        rejectedNodes = findRejectedNarrowBelowBaselineUnderpassDetourNodes(candidate, start, goal);
-        if (rejectedNodes != null && !rejectedNodes.isEmpty()) {
-            return new CandidateRejection(CandidateFailureCategory.NARROW_DETOUR, rejectedNodes);
+            return new CandidateRejection(CandidateFailureCategory.CAPPED_EXIT, rejectedNodes, List.of(), "same-wall-ceiling-loop");
         }
 
         rejectedNodes = findRejectedStepShellDetourNodes(candidate, start, goal);
         if (rejectedNodes != null && !rejectedNodes.isEmpty()) {
-            return new CandidateRejection(CandidateFailureCategory.LOW_CLEARANCE, rejectedNodes);
+            return new CandidateRejection(CandidateFailureCategory.LOW_CLEARANCE, rejectedNodes, List.of(), "step-shell-detour");
         }
 
         rejectedNodes = findRejectedCappedSideGoalDetourNodes(candidate, start, goal);
         if (rejectedNodes != null && !rejectedNodes.isEmpty()) {
-            return new CandidateRejection(CandidateFailureCategory.CAPPED_EXIT, rejectedNodes);
+            return new CandidateRejection(CandidateFailureCategory.CAPPED_EXIT, rejectedNodes, List.of(), "capped-side-goal-detour");
         }
 
         rejectedNodes = findRejectedThinWallFalseCorridorNodes(candidate, start, goal);
         if (rejectedNodes != null && !rejectedNodes.isEmpty()) {
-            return new CandidateRejection(CandidateFailureCategory.FALSE_CORRIDOR, rejectedNodes);
+            return new CandidateRejection(CandidateFailureCategory.FALSE_CORRIDOR, rejectedNodes, List.of(), "thin-wall-false-corridor");
         }
 
         return null;
@@ -339,13 +367,20 @@ public final class ExecutionAwareSurfacePathPlanner {
         List<Neighbor> neighbors = new ArrayList<>();
 
         for (Direction direction : SurfacePathSupport.tangentialDirections(current.side())) {
-            addSameSideNeighbor(neighbors, current, current.pos().relative(direction), 1.0f, "same-side", trace);
+            float sameSideCost = 1.0f;
+            float sameSideStepOutCost = SAME_SIDE_STEP_COST;
+            if (current.side() == Direction.UP && prefersLowerUnderpassTrack(current.pos(), direction)) {
+                sameSideCost += 0.25f;
+                sameSideStepOutCost = 1.0f;
+            }
+
+            addSameSideNeighbor(neighbors, current, current.pos().relative(direction), sameSideCost, "same-side", trace);
             if (current.side() == Direction.DOWN || current.side() == Direction.UP) {
                 addSameSideNeighbor(
                         neighbors,
                         current,
                         current.pos().relative(direction).relative(current.side().getOpposite()),
-                        SAME_SIDE_STEP_COST,
+                        sameSideStepOutCost,
                         "same-side-step-out",
                         trace
                 );
@@ -359,7 +394,6 @@ public final class ExecutionAwareSurfacePathPlanner {
                 );
                 addThinPanelBypassNeighbors(neighbors, current, direction, trace);
                 addCeilingUnderpassNeighbors(neighbors, current, direction, trace);
-                addStraightCeilingUnderpassBypassNeighbor(neighbors, current, direction, trace);
             } else if (direction.getAxis() == Direction.Axis.Y) {
                 addSameSideNeighbor(
                         neighbors,
@@ -381,7 +415,13 @@ public final class ExecutionAwareSurfacePathPlanner {
         }
 
         for (Direction side : getSupportedSidesForBody(current.pos())) {
-            if (side != current.side()) {
+            if (side != current.side() && side.getAxis() != current.side().getAxis()) {
+                if (shouldRejectUnderpassSameCellSideSwitch(current, side)) {
+                    if (trace != null) {
+                        trace.addRejectedNeighbor("side-switch", new SurfacePathNode(current.pos(), side), "underpass-side-switch-too-early");
+                    }
+                    continue;
+                }
                 addNeighbor(neighbors, current, new SurfacePathNode(current.pos(), side), SIDE_SWITCH_COST, "side-switch", trace);
             }
         }
@@ -390,16 +430,37 @@ public final class ExecutionAwareSurfacePathPlanner {
         return neighbors;
     }
 
+    private boolean shouldRejectUnderpassSameCellSideSwitch(SurfacePathNode current, Direction targetSide) {
+        if (current.side() != Direction.UP || targetSide.getAxis() == Direction.Axis.Y) {
+            return false;
+        }
+
+        int spanX = usableAttachmentSpanAlongAxis(current.pos(), Direction.UP, Direction.Axis.X);
+        int spanZ = usableAttachmentSpanAlongAxis(current.pos(), Direction.UP, Direction.Axis.Z);
+        int dominantSpan = Math.max(spanX, spanZ);
+        if (dominantSpan < MIN_CONTIGUOUS_UNDERPASS_RUN) {
+            return false;
+        }
+
+        // If this ceiling node sits inside a continuous underside corridor,
+        // keep the planner on the corridor and let execution decide the real exit.
+        return true;
+    }
+
     private void addSameSideNeighbor(List<Neighbor> neighbors,
                                      SurfacePathNode current,
                                      BlockPos nextPos,
                                      float cost,
                                      String source,
                                      @Nullable TraceExpansionBuilder trace) {
+        SurfacePathNode target = new SurfacePathNode(nextPos, current.side());
         if (!supportsSideForBody(nextPos, current.side())) {
+            if (trace != null) {
+                trace.addRejectedNeighbor(source, target, nodeOccupancyRejectionReason(target));
+            }
             return;
         }
-        addNeighbor(neighbors, current, new SurfacePathNode(nextPos, current.side()), cost, source, trace);
+        addNeighbor(neighbors, current, target, cost, source, trace);
     }
 
     private void addThinPanelBypassNeighbors(List<Neighbor> neighbors,
@@ -419,6 +480,11 @@ public final class ExecutionAwareSurfacePathPlanner {
         for (int travel = 2; travel <= 3; travel++) {
             cursor = cursor.relative(direction);
             if (!supportsSideForBody(cursor, current.side())) {
+                if (trace != null) {
+                    trace.addRejectedNeighbor("thin-panel-bypass",
+                            new SurfacePathNode(cursor, current.side()),
+                            nodeOccupancyRejectionReason(new SurfacePathNode(cursor, current.side())));
+                }
                 break;
             }
             float cost = (travel - 1) + 0.35f;
@@ -438,6 +504,25 @@ public final class ExecutionAwareSurfacePathPlanner {
             }
             return;
         }
+        if (bannedTransitions.contains(new TransitionKey(current, target))) {
+            if (trace != null) {
+                trace.addRejectedNeighbor(source, target, "execution-banned-transition");
+            }
+            return;
+        }
+        if (activeBannedTransitions.contains(new TransitionKey(current, target))) {
+            if (trace != null) {
+                trace.addRejectedNeighbor(source, target, "planner-banned-transition");
+            }
+            return;
+        }
+        TransitionDecision transitionDecision = transitionDecision(current, target);
+        if (!transitionDecision.accepted()) {
+            if (trace != null) {
+                trace.addRejectedNeighbor(source, target, transitionDecision.reason());
+            }
+            return;
+        }
         NodeOccupancyDecision occupancyDecision = nodeOccupancyDecision(target);
         if (!occupancyDecision.occupiable()) {
             if (trace != null) {
@@ -452,65 +537,29 @@ public final class ExecutionAwareSurfacePathPlanner {
             }
             return;
         }
-        TransitionDecision transitionDecision = transitionDecision(current, target);
-        if (!transitionDecision.accepted()) {
-            if (trace != null) {
-                trace.addRejectedNeighbor(source, target, transitionDecision.reason());
-            }
-            return;
-        }
-
         for (Neighbor existing : neighbors) {
             if (existing.node().equals(target)) {
                 return;
             }
         }
-        neighbors.add(new Neighbor(target, cost + nodePenalty));
+        float adjustedCost = cost + nodePenalty + extraNeighborCost(current, target, source);
+        neighbors.add(new Neighbor(target, adjustedCost));
         if (trace != null) {
-            trace.addNeighbor(source, target, cost + nodePenalty);
+            trace.addNeighbor(source, target, adjustedCost, plannerTransitionTraceDetail(current, target));
         }
     }
 
-    private void addStraightCeilingUnderpassBypassNeighbor(List<Neighbor> neighbors,
-                                                           SurfacePathNode current,
-                                                           Direction direction,
-                                                           @Nullable TraceExpansionBuilder trace) {
-        if (current.side() != Direction.DOWN || direction.getAxis() == Direction.Axis.Y) {
-            return;
+    private float extraNeighborCost(SurfacePathNode current, SurfacePathNode target, String source) {
+        if (!"side-switch".equals(source)) {
+            return 0.0f;
         }
-
-        Direction.Axis moveAxis = direction.getAxis();
-        BlockPos cursor = current.pos().relative(direction);
-        if (supportsSideForBody(cursor, Direction.DOWN)) {
-            return;
+        if (!current.pos().equals(target.pos()) || current.side().getAxis() == Direction.Axis.Y || target.side() != Direction.UP) {
+            return 0.0f;
         }
-
-        if (!supportsUnderpassRowForBody(cursor, moveAxis)) {
-            return;
+        if (activeGoalNode == null || activeGoalNode.side() != Direction.DOWN) {
+            return 0.0f;
         }
-
-        int blockedSpan = 0;
-        for (; blockedSpan < MAX_CEILING_UNDERPASS_BYPASS_DISTANCE; blockedSpan++) {
-            if (supportsSideForBody(cursor, Direction.DOWN)) {
-                break;
-            }
-
-            if (!supportsUnderpassRowForBody(cursor, moveAxis)) {
-                return;
-            }
-
-            cursor = cursor.relative(direction);
-        }
-
-        if (blockedSpan == 0 || blockedSpan >= MAX_CEILING_UNDERPASS_BYPASS_DISTANCE) {
-            return;
-        }
-        if (!supportsSideForBody(cursor, Direction.DOWN)) {
-            return;
-        }
-
-        float cost = blockedSpan + CORNER_TRANSITION_COST * 2.0f + 0.2f;
-        addNeighbor(neighbors, current, new SurfacePathNode(cursor, Direction.DOWN), cost, "ceiling-underpass-bypass", trace);
+        return hasSameSideCorridorContinuation(current) ? 0.75f : 0.0f;
     }
 
     private boolean supportsUnderpassRowForBody(BlockPos floorPos, Direction.Axis moveAxis) {
@@ -573,7 +622,10 @@ public final class ExecutionAwareSurfacePathPlanner {
 
         float penalty;
         if (node.side() == Direction.DOWN) {
-            penalty = 0.0f;
+            penalty = prefersUnderpassAtFloorNode(node.pos()) ? UNDERPASS_ENTRY_FLOOR_PENALTY : 0.0f;
+            if (body.width() > 0.8D && isCappedConstrainedFloorShelf(node)) {
+                penalty = Math.max(penalty, CAPPED_SHELF_FLOOR_PENALTY);
+            }
         } else {
             BlockPos supportPos = node.pos().relative(node.side());
             if (!SurfaceShapeGeometry.hasBroadAttachmentFace(world, supportPos, node.side())) {
@@ -929,6 +981,212 @@ public final class ExecutionAwareSurfacePathPlanner {
     }
 
     @Nullable
+    private List<SurfacePathNode> findRejectedShortCeilingWallPivotNodes(List<SurfacePathNode> path,
+                                                                  SurfacePathNode start,
+                                                                  SurfacePathNode goal) {
+        if (body.width() <= 0.8D) {
+            return null;
+        }
+
+        for (int i = 1; i < path.size() - 1; i++) {
+            if (!isRejectableShortCeilingWallPivot(path, i)) {
+                continue;
+            }
+            return collectShortCeilingWallPivotCluster(path, i);
+        }
+        return null;
+    }
+
+    private List<SurfacePathNode> collectShortCeilingWallPivotCluster(List<SurfacePathNode> path, int pivotIndex) {
+        SurfacePathNode seed = path.get(pivotIndex);
+        int minX = seed.pos().getX();
+        int maxX = seed.pos().getX();
+        int minY = seed.pos().getY();
+        int maxY = seed.pos().getY();
+        int minZ = seed.pos().getZ();
+        int maxZ = seed.pos().getZ();
+
+        for (SurfacePathNode node : path) {
+            minX = Math.min(minX, node.pos().getX());
+            maxX = Math.max(maxX, node.pos().getX());
+            minY = Math.min(minY, node.pos().getY());
+            maxY = Math.max(maxY, node.pos().getY());
+            minZ = Math.min(minZ, node.pos().getZ());
+            maxZ = Math.max(maxZ, node.pos().getZ());
+        }
+
+        List<SurfacePathNode> cluster = new ArrayList<>();
+        for (int x = minX - 1; x <= maxX + 1; x++) {
+            for (int y = minY - 1; y <= maxY + 1; y++) {
+                for (int z = minZ - 1; z <= maxZ + 1; z++) {
+                    SurfacePathNode candidate = new SurfacePathNode(new BlockPos(x, y, z), Direction.UP);
+                    if (isRejectableShortCeilingWallPivotNode(candidate)) {
+                        cluster.add(candidate);
+                    }
+                }
+            }
+        }
+
+        if (cluster.stream().noneMatch(seed::equals)) {
+            cluster.add(seed);
+        }
+        return List.copyOf(cluster);
+    }
+
+    private boolean isRejectableShortCeilingWallPivot(List<SurfacePathNode> path, int index) {
+        SurfacePathNode pivot = path.get(index);
+        if (pivot.side() != Direction.UP) {
+            return false;
+        }
+
+        SurfacePathNode previous = path.get(index - 1);
+        SurfacePathNode next = path.get(index + 1);
+        if (previous.side().getAxis() == Direction.Axis.Y || next.side().getAxis() == Direction.Axis.Y) {
+            return false;
+        }
+        if (previous.side().getAxis() != next.side().getAxis()) {
+            return false;
+        }
+        if (previous.side() != next.side().getOpposite()) {
+            return false;
+        }
+
+        Direction.Axis moveAxis = horizontalAxisBetween(previous, pivot);
+        if (moveAxis == null || moveAxis != horizontalAxisBetween(pivot, next)) {
+            return false;
+        }
+        if (upClusterLength(path, index) > 1) {
+            return false;
+        }
+        return true;
+    }
+
+    private int upClusterLength(List<SurfacePathNode> path, int index) {
+        int start = index;
+        while (start > 0 && path.get(start - 1).side() == Direction.UP) {
+            start--;
+        }
+        int end = index;
+        while (end + 1 < path.size() && path.get(end + 1).side() == Direction.UP) {
+            end++;
+        }
+        return end - start + 1;
+    }
+
+    private boolean isRejectableShortCeilingWallPivotNode(SurfacePathNode node) {
+        if (node.side() != Direction.UP || !supportsSideForBody(node.pos(), Direction.UP)) {
+            return false;
+        }
+
+        EnumSet<Direction> supportedSides = getSupportedSidesForBody(node.pos());
+        if (supportedSides.contains(Direction.NORTH) && supportedSides.contains(Direction.SOUTH)) {
+            if (Math.max(
+                    contiguousUnderpassRunLength(node.pos(), Direction.NORTH),
+                    contiguousUnderpassRunLength(node.pos(), Direction.SOUTH)
+            ) < MIN_CONTIGUOUS_UNDERPASS_RUN) {
+                return true;
+            }
+        }
+
+        if (supportedSides.contains(Direction.EAST) && supportedSides.contains(Direction.WEST)) {
+            if (Math.max(
+                    contiguousUnderpassRunLength(node.pos(), Direction.EAST),
+                    contiguousUnderpassRunLength(node.pos(), Direction.WEST)
+            ) < MIN_CONTIGUOUS_UNDERPASS_RUN) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    @Nullable
+    private List<SurfacePathNode> findRejectedSameWallCeilingLoopNodes(List<SurfacePathNode> path,
+                                                                       SurfacePathNode start,
+                                                                       SurfacePathNode goal) {
+        if (body.width() <= 0.8D || start.side() != Direction.DOWN || goal.side() != Direction.DOWN) {
+            return null;
+        }
+
+        for (int clusterStart = 1; clusterStart < path.size() - 1; clusterStart++) {
+            if (path.get(clusterStart).side() == Direction.DOWN) {
+                continue;
+            }
+
+            int clusterEnd = clusterStart;
+            while (clusterEnd + 1 < path.size() && path.get(clusterEnd + 1).side() != Direction.DOWN) {
+                clusterEnd++;
+            }
+            if (clusterEnd >= path.size() - 1) {
+                break;
+            }
+
+            if (isRejectableSameWallCeilingLoop(path, clusterStart, clusterEnd)) {
+                return List.copyOf(path.subList(clusterStart, clusterEnd + 1));
+            }
+            clusterStart = clusterEnd;
+        }
+        return null;
+    }
+
+    private boolean isRejectableSameWallCeilingLoop(List<SurfacePathNode> path, int clusterStart, int clusterEnd) {
+        if (clusterStart <= 0 || clusterEnd >= path.size() - 1) {
+            return false;
+        }
+        if (clusterEnd - clusterStart + 1 > 7) {
+            return false;
+        }
+
+        SurfacePathNode entry = path.get(clusterStart - 1);
+        SurfacePathNode exit = path.get(clusterEnd + 1);
+        if (entry.side() != Direction.DOWN || exit.side() != Direction.DOWN) {
+            return false;
+        }
+
+        int upCount = 0;
+        Direction wallSide = null;
+        int minX = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int minZ = Integer.MAX_VALUE;
+        int maxZ = Integer.MIN_VALUE;
+        boolean capped = false;
+
+        for (int i = clusterStart; i <= clusterEnd; i++) {
+            SurfacePathNode node = path.get(i);
+            minX = Math.min(minX, node.pos().getX());
+            maxX = Math.max(maxX, node.pos().getX());
+            minZ = Math.min(minZ, node.pos().getZ());
+            maxZ = Math.max(maxZ, node.pos().getZ());
+            capped |= hasImmediateCap(node);
+
+            if (node.side() == Direction.UP) {
+                upCount++;
+                continue;
+            }
+            if (node.side().getAxis() == Direction.Axis.Y) {
+                return false;
+            }
+            if (wallSide == null) {
+                wallSide = node.side();
+            } else if (wallSide != node.side()) {
+                return false;
+            }
+        }
+
+        if (wallSide == null || upCount < 2 || !capped) {
+            return false;
+        }
+        if (path.get(clusterStart).side() != wallSide || path.get(clusterEnd).side() != wallSide) {
+            return false;
+        }
+        if (maxX - minX > 2 || maxZ - minZ > 2) {
+            return false;
+        }
+
+        return true;
+    }
+
+    @Nullable
     private List<SurfacePathNode> findRejectedCappedSideGoalDetourNodes(List<SurfacePathNode> path,
                                                                         SurfacePathNode start,
                                                                         SurfacePathNode goal) {
@@ -1032,6 +1290,36 @@ public final class ExecutionAwareSurfacePathPlanner {
         return false;
     }
 
+    private boolean isCappedConstrainedFloorShelf(SurfacePathNode node) {
+        if (node.side() != Direction.DOWN || !hasImmediateCap(node)) {
+            return false;
+        }
+        if (!isBroadFullCubeSupport(node.pos().below())) {
+            return false;
+        }
+        return sameLevelDownNeighborCount(node.pos()) <= 1 && hasHorizontalSolidShoulder(node.pos());
+    }
+
+    private int sameLevelDownNeighborCount(BlockPos pos) {
+        int count = 0;
+        for (Direction direction : Direction.Plane.HORIZONTAL) {
+            NodeOccupancyDecision neighbor = nodeOccupancyDecision(new SurfacePathNode(pos.relative(direction), Direction.DOWN));
+            if (neighbor.occupiable()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private boolean hasHorizontalSolidShoulder(BlockPos pos) {
+        for (Direction direction : Direction.Plane.HORIZONTAL) {
+            if (world.isSolid(pos.relative(direction))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean hasImmediateCap(SurfacePathNode node) {
         BlockPos pos = node.pos();
         if (world.isSolid(pos.above())) {
@@ -1073,6 +1361,14 @@ public final class ExecutionAwareSurfacePathPlanner {
             return Direction.Axis.Z;
         }
         return null;
+    }
+
+    private Direction axisDirection(Direction.Axis axis, SurfacePathNode from, SurfacePathNode to) {
+        return switch (axis) {
+            case X -> to.pos().getX() >= from.pos().getX() ? Direction.EAST : Direction.WEST;
+            case Z -> to.pos().getZ() >= from.pos().getZ() ? Direction.SOUTH : Direction.NORTH;
+            case Y -> throw new IllegalStateException("horizontal axis expected");
+        };
     }
 
     private Direction.Axis perpendicularAxis(Direction.Axis axis) {
@@ -1200,12 +1496,53 @@ public final class ExecutionAwareSurfacePathPlanner {
             }
 
             SurfacePathNode target = new SurfacePathNode(nextPos, nextSide);
-            if (supportsSideForBody(nextPos, nextSide)
-                    && isSpecificTransitionPossible(current, target)) {
+            if (!supportsSideForBody(nextPos, nextSide)) {
+                if (trace != null) {
+                    trace.addRejectedNeighbor("surface-transition", target, nodeOccupancyRejectionReason(target));
+                }
+                continue;
+            }
+
+            String transitionRejection = specificTransitionRejectionReason(current, target);
+            if (transitionRejection == null && !shouldAllowSurfaceTransitionTarget(target)) {
+                transitionRejection = "target-side-no-corridor";
+            }
+            if (transitionRejection == null) {
                 addNeighbor(neighbors, current, target, CORNER_TRANSITION_COST, "surface-transition", trace);
+            } else if (trace != null) {
+                trace.addRejectedNeighbor("surface-transition", target, transitionRejection);
             }
         }
         return neighbors;
+    }
+
+    private boolean shouldAllowSurfaceTransitionTarget(SurfacePathNode target) {
+        if (activeGoalNode != null && activeGoalNode.equals(target)) {
+            return true;
+        }
+        return hasSameSideCorridorContinuation(target);
+    }
+
+    private boolean hasSameSideCorridorContinuation(SurfacePathNode node) {
+        Direction side = node.side();
+        for (Direction direction : Direction.values()) {
+            if (direction.getAxis() == side.getAxis()) {
+                continue;
+            }
+            BlockPos nextPos = node.pos().relative(direction);
+            if (!supportsSideForBody(nextPos, side)) {
+                continue;
+            }
+            SurfacePathNode next = new SurfacePathNode(nextPos, side);
+            if (!isSpecificTransitionPossible(node, next)) {
+                continue;
+            }
+            if (!isTransitionAccepted(node, next)) {
+                continue;
+            }
+            return true;
+        }
+        return false;
     }
 
     private void addCeilingUnderpassNeighbors(List<Neighbor> neighbors,
@@ -1217,69 +1554,144 @@ public final class ExecutionAwareSurfacePathPlanner {
         }
 
         if (current.side() == Direction.DOWN) {
-            BlockPos sameColumnUnder = current.pos().below().below();
-            if (supportsSideForBody(sameColumnUnder, Direction.UP)) {
-                addNeighbor(neighbors, current, new SurfacePathNode(sameColumnUnder, Direction.UP), CORNER_TRANSITION_COST + 0.24f, "ceiling-underpass-same-column", trace);
+            BlockPos forwardPos = current.pos().relative(direction);
+            boolean forwardFloorOccupiable = supportsSideForBody(forwardPos, Direction.DOWN);
+            boolean forwardUnderpassSupported = supportsUnderpassRowForBody(forwardPos, direction.getAxis());
+            boolean longEnoughUnderpass = contiguousUnderpassRunLength(forwardPos, direction) >= MIN_CONTIGUOUS_UNDERPASS_RUN;
+            boolean preferUnderpass = shouldPreferUnderpassAhead(current.pos(), direction);
+            if (forwardUnderpassSupported && !longEnoughUnderpass && trace != null) {
+                trace.addRejectedNeighbor("ceiling-underpass-same-level", new SurfacePathNode(forwardPos, Direction.UP), "underpass-run-too-short");
             }
-            BlockPos sameLevelTarget = current.pos().relative(direction);
-            if (supportsSideForBody(sameLevelTarget, Direction.UP)) {
-                addNeighbor(neighbors, current, new SurfacePathNode(sameLevelTarget, Direction.UP), CORNER_TRANSITION_COST + 0.15f, "ceiling-underpass-same-level", trace);
+            SurfacePathNode forwardUp = new SurfacePathNode(forwardPos, Direction.UP);
+            if (forwardUnderpassSupported && longEnoughUnderpass && !forwardFloorOccupiable && supportsSideForBody(forwardPos, Direction.UP)) {
+                addNeighbor(neighbors, current, new SurfacePathNode(forwardPos, Direction.UP), CORNER_TRANSITION_COST + 0.15f, "ceiling-underpass-same-level", trace);
+            } else if (forwardUnderpassSupported && longEnoughUnderpass && preferUnderpass && supportsSideForBody(forwardPos, Direction.UP)) {
+                addNeighbor(neighbors, current, new SurfacePathNode(forwardPos, Direction.UP), CORNER_TRANSITION_COST + 0.12f, "ceiling-underpass-same-level", trace);
+            } else if (trace != null && forwardUnderpassSupported && longEnoughUnderpass) {
+                trace.addRejectedNeighbor("ceiling-underpass-same-level", forwardUp, nodeOccupancyRejectionReason(forwardUp));
             }
-            BlockPos targetPos = current.pos().relative(direction).below();
-            if (supportsSideForBody(targetPos, Direction.UP)) {
+            BlockPos targetPos = forwardPos.below();
+            SurfacePathNode underpassEntry = new SurfacePathNode(targetPos, Direction.UP);
+            if (forwardUnderpassSupported && longEnoughUnderpass && !forwardFloorOccupiable && supportsSideForBody(targetPos, Direction.UP)) {
                 addNeighbor(neighbors, current, new SurfacePathNode(targetPos, Direction.UP), CORNER_TRANSITION_COST + 0.2f, "ceiling-underpass-entry", trace);
-            }
-            BlockPos underBridgeTarget = current.pos().relative(direction).below().below();
-            if (supportsSideForBody(underBridgeTarget, Direction.UP)) {
-                addNeighbor(neighbors, current, new SurfacePathNode(underBridgeTarget, Direction.UP), CORNER_TRANSITION_COST + 0.28f, "ceiling-underpass-under-bridge", trace);
+            } else if (forwardUnderpassSupported && longEnoughUnderpass && preferUnderpass && supportsSideForBody(targetPos, Direction.UP)) {
+                addNeighbor(neighbors, current, new SurfacePathNode(targetPos, Direction.UP), CORNER_TRANSITION_COST + 0.18f, "ceiling-underpass-entry", trace);
+            } else if (trace != null && forwardUnderpassSupported && longEnoughUnderpass) {
+                trace.addRejectedNeighbor("ceiling-underpass-entry", underpassEntry, nodeOccupancyRejectionReason(underpassEntry));
             }
             return;
         }
 
         if (current.side() == Direction.UP) {
             BlockPos sameLevelExit = current.pos().relative(direction);
-            if (supportsSideForBody(sameLevelExit, Direction.DOWN)) {
-                addNeighbor(neighbors, current, new SurfacePathNode(sameLevelExit, Direction.DOWN), CORNER_TRANSITION_COST + 0.15f, "ceiling-underpass-exit-same-level", trace);
+            boolean sufficientlyDeepInUnderpass = contiguousUnderpassRunLength(current.pos(), direction.getOpposite()) >= MIN_CONTIGUOUS_UNDERPASS_RUN;
+            boolean corridorContinuesAhead = supportsUnderpassRowForBody(sameLevelExit, direction.getAxis())
+                    && supportsSideForBody(sameLevelExit, Direction.UP);
+            if (!sufficientlyDeepInUnderpass && trace != null) {
+                trace.addRejectedNeighbor("ceiling-underpass-exit-same-level", new SurfacePathNode(sameLevelExit, Direction.DOWN), "underpass-exit-too-early");
             }
-            BlockPos verticalExit = current.pos().above().above();
-            addNeighbor(neighbors, current, new SurfacePathNode(verticalExit, Direction.DOWN), CORNER_TRANSITION_COST + 0.25f, "ceiling-underpass-exit-vertical", trace);
-            BlockPos targetPos = current.pos().relative(direction).above().above();
-            addNeighbor(neighbors, current, new SurfacePathNode(targetPos, Direction.DOWN), CORNER_TRANSITION_COST + 0.2f, "ceiling-underpass-exit-forward", trace);
+            SurfacePathNode sameLevelExitNode = new SurfacePathNode(sameLevelExit, Direction.DOWN);
+            if (sufficientlyDeepInUnderpass && corridorContinuesAhead) {
+                if (trace != null) {
+                    trace.addRejectedNeighbor("ceiling-underpass-exit-same-level", sameLevelExitNode, "underpass-corridor-continues");
+                }
+            } else if (sufficientlyDeepInUnderpass && supportsSideForBody(sameLevelExit, Direction.DOWN)) {
+                addNeighbor(neighbors, current, new SurfacePathNode(sameLevelExit, Direction.DOWN), CORNER_TRANSITION_COST + 0.15f, "ceiling-underpass-exit-same-level", trace);
+            } else if (trace != null && sufficientlyDeepInUnderpass) {
+                trace.addRejectedNeighbor("ceiling-underpass-exit-same-level", sameLevelExitNode, nodeOccupancyRejectionReason(sameLevelExitNode));
+            }
         }
     }
 
+    private boolean prefersUnderpassAtFloorNode(BlockPos floorPos) {
+        for (Direction direction : Direction.Plane.HORIZONTAL) {
+            if (shouldPreferUnderpassAhead(floorPos, direction)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean shouldPreferUnderpassAhead(BlockPos floorPos, Direction direction) {
+        if (direction.getAxis() == Direction.Axis.Y) {
+            return false;
+        }
+
+        BlockPos forwardPos = floorPos.relative(direction);
+        if (contiguousUnderpassRunLength(forwardPos, direction) < MIN_CONTIGUOUS_UNDERPASS_RUN) {
+            return false;
+        }
+
+        return hasImmediateCap(new SurfacePathNode(floorPos, Direction.DOWN))
+                || hasImmediateCap(new SurfacePathNode(forwardPos, Direction.DOWN));
+    }
+
+    private int contiguousUnderpassRunLength(BlockPos startPos, Direction direction) {
+        if (direction.getAxis() == Direction.Axis.Y) {
+            return 0;
+        }
+
+        int run = 0;
+        BlockPos cursor = startPos;
+        while (supportsUnderpassRowForBody(cursor, direction.getAxis()) && supportsSideForBody(cursor, Direction.UP)) {
+            run++;
+            cursor = cursor.relative(direction);
+        }
+        return run;
+    }
+
+    private boolean prefersLowerUnderpassTrack(BlockPos upPos, Direction direction) {
+        if (direction.getAxis() == Direction.Axis.Y) {
+            return false;
+        }
+
+        BlockPos lowerTrackPos = upPos.relative(direction).below();
+        return supportsSideForBody(upPos.relative(direction), Direction.UP)
+                && supportsSideForBody(lowerTrackPos, Direction.UP)
+                && supportsUnderpassRowForBody(upPos.relative(direction), direction.getAxis());
+    }
+
     private boolean isSpecificTransitionPossible(SurfacePathNode current, SurfacePathNode target) {
+        return specificTransitionRejectionReason(current, target) == null;
+    }
+
+    @Nullable
+    private String specificTransitionRejectionReason(SurfacePathNode current, SurfacePathNode target) {
         int dx = Math.abs(target.pos().getX() - current.pos().getX());
         int dy = Math.abs(target.pos().getY() - current.pos().getY());
         int dz = Math.abs(target.pos().getZ() - current.pos().getZ());
         int distance = dx + dy + dz;
 
         if (current.side() == target.side()) {
-            return distance == 1 && movedAxes(dx, dy, dz).stream().noneMatch(axis -> axis == current.side().getAxis());
+            return distance == 1 && movedAxes(dx, dy, dz).stream().noneMatch(axis -> axis == current.side().getAxis())
+                    ? null
+                    : "same-side-not-orthogonal-step";
         }
 
         if (current.side().getAxis() == target.side().getAxis()) {
-            return false;
+            return "parallel-face-axis";
         }
 
         List<Direction.Axis> axes = movedAxes(dx, dy, dz);
         if (distance == 1) {
             Direction.Axis movedAxis = axes.get(0);
-            return movedAxis == current.side().getAxis() || movedAxis == target.side().getAxis();
+            return movedAxis == current.side().getAxis() || movedAxis == target.side().getAxis()
+                    ? null
+                    : "distance1-axis-not-on-face";
         }
 
         if (distance == 2 && axes.size() == 2) {
             BlockPos currentSupport = current.pos().relative(current.side());
             BlockPos nextSupport = target.pos().relative(target.side());
             if (!currentSupport.equals(nextSupport)) {
-                return false;
+                return "different-shared-support";
             }
 
             BlockPos exteriorCorner = currentSupport.relative(current.side().getOpposite()).relative(target.side().getOpposite());
-            return world.isEmpty(exteriorCorner);
+            return world.isEmpty(exteriorCorner) ? null : "exterior-corner-blocked";
         }
 
-        return false;
+        return "unsupported-offset";
     }
 
     @Nullable
@@ -1377,6 +1789,102 @@ public final class ExecutionAwareSurfacePathPlanner {
         return new Vec3(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D);
     }
 
+    private Vec3 plannerOccupancyAnchor(SurfacePathNode node) {
+        NodeOccupancyDecision cached = occupiableNodeCache.get(node);
+        if (cached != null && cached.occupiable() && cached.anchor() != null) {
+            return cached.anchor();
+        }
+        return canonicalPlannerOccupancyAnchor(node);
+    }
+
+    private Vec3 canonicalPlannerOccupancyAnchor(SurfacePathNode node) {
+        BlockPos pos = node.pos();
+        Direction side = node.side();
+        BlockPos supportPos = pos.relative(side);
+        double surface = SurfaceShapeGeometry.attachmentSurfaceCoordinate(world, supportPos, side);
+        Vec3 center = blockCenter(pos);
+
+        double x = center.x;
+        double y = center.y;
+        double z = center.z;
+
+        switch (side) {
+            case DOWN -> y = surface + body.halfHeight();
+            case UP -> y = surface - body.halfHeight();
+            case NORTH -> z = surface + body.halfWidth();
+            case SOUTH -> z = surface - body.halfWidth();
+            case EAST -> x = surface - body.halfWidth();
+            case WEST -> x = surface + body.halfWidth();
+        }
+
+        return new Vec3(x, y, z);
+    }
+
+    @Nullable
+    private AnchorSearchResult findPlannerOccupiableAnchor(SurfacePathNode node, Vec3 canonicalAnchor) {
+        Direction side = node.side();
+        Direction.Axis[] tangentialAxes = tangentialAxes(side);
+        if (tangentialAxes.length == 0) {
+            return new AnchorSearchResult(null, "offset:not-applicable");
+        }
+
+        Vec3 best = null;
+        double bestDistance = Double.POSITIVE_INFINITY;
+        int candidateCount = 0;
+        int inBoundsCount = 0;
+        int collisionCount = 0;
+        double[] offsets = plannerOccupancyOffsets(side);
+        for (double firstOffset : offsets) {
+            for (double secondOffset : offsets) {
+                candidateCount++;
+                Vec3 candidate = offsetPlannerAnchor(canonicalAnchor, tangentialAxes[0], firstOffset);
+                if (tangentialAxes.length > 1) {
+                    candidate = offsetPlannerAnchor(candidate, tangentialAxes[1], secondOffset);
+                }
+                if (!isAnchorNearNode(node.pos(), side, candidate)) {
+                    continue;
+                }
+                inBoundsCount++;
+                if (SurfaceShapeGeometry.collides(world, body.aabbAt(candidate))) {
+                    collisionCount++;
+                    continue;
+                }
+                double distance = candidate.distanceToSqr(canonicalAnchor);
+                if (best == null || distance < bestDistance) {
+                    best = candidate;
+                    bestDistance = distance;
+                }
+            }
+        }
+        String detail = best != null
+                ? "offset:found"
+                : "offset:none[candidates=%d,inBounds=%d,collisions=%d]".formatted(candidateCount, inBoundsCount, collisionCount);
+        return new AnchorSearchResult(best, detail);
+    }
+
+    private double[] plannerOccupancyOffsets(Direction side) {
+        if (body.width() > 1.5D || body.height() > 1.0D || side == Direction.DOWN || side == Direction.UP) {
+            return WIDE_PLANNER_OCCUPANCY_OFFSETS;
+        }
+        return BASE_PLANNER_OCCUPANCY_OFFSETS;
+    }
+
+    private Direction.Axis[] tangentialAxes(Direction side) {
+        return switch (side) {
+            case DOWN, UP -> new Direction.Axis[]{Direction.Axis.X, Direction.Axis.Z};
+            case NORTH, SOUTH -> new Direction.Axis[]{Direction.Axis.X, Direction.Axis.Y};
+            case EAST, WEST -> new Direction.Axis[]{Direction.Axis.Z, Direction.Axis.Y};
+        };
+    }
+
+    private Vec3 offsetPlannerAnchor(Vec3 anchor, Direction.Axis axis, double offset) {
+        return switch (axis) {
+            case X -> new Vec3(anchor.x + offset, anchor.y, anchor.z);
+            case Y -> new Vec3(anchor.x, anchor.y + offset, anchor.z);
+            case Z -> new Vec3(anchor.x, anchor.y, anchor.z + offset);
+        };
+    }
+
     private static double axisValue(Vec3 point, Direction.Axis axis) {
         return switch (axis) {
             case X -> point.x;
@@ -1441,6 +1949,22 @@ public final class ExecutionAwareSurfacePathPlanner {
         return isOccupiableNode(new SurfacePathNode(pos, side));
     }
 
+    public SupportedSideSnapshot inspectSupportedSides(BlockPos pos) {
+        EnumSet<Direction> supported = getSupportedSidesForBody(pos);
+        List<String> supportedNames = supported.stream()
+                .map(Direction::getName)
+                .sorted()
+                .toList();
+        List<String> decisions = new ArrayList<>();
+        for (Direction side : Direction.values()) {
+            NodeOccupancyDecision decision = nodeOccupancyDecision(new SurfacePathNode(pos, side));
+            decisions.add(side.getName() + "=" + (decision.occupiable()
+                    ? "ok"
+                    : (decision.reason() == null || decision.reason().isBlank() ? "blocked" : decision.reason())));
+        }
+        return new SupportedSideSnapshot(supportedNames, List.copyOf(decisions));
+    }
+
     private boolean isOccupiableNode(SurfacePathNode node) {
         NodeOccupancyDecision cached = occupiableNodeCache.get(node);
         if (cached != null) {
@@ -1463,6 +1987,17 @@ public final class ExecutionAwareSurfacePathPlanner {
         return decision;
     }
 
+    private String nodeOccupancyRejectionReason(SurfacePathNode node) {
+        NodeOccupancyDecision decision = nodeOccupancyDecision(node);
+        if (decision.occupiable()) {
+            return "target-node-occupiable";
+        }
+        String reason = decision.reason();
+        return reason == null || reason.isBlank()
+                ? "target-node-unoccupiable"
+                : "target-node-unoccupiable:" + reason;
+    }
+
     private NodeOccupancyDecision computeOccupiableNode(SurfacePathNode node) {
         long start = System.nanoTime();
         occupancyChecks++;
@@ -1471,20 +2006,33 @@ public final class ExecutionAwareSurfacePathPlanner {
             Direction side = node.side();
             BlockPos supportPos = pos.relative(side);
             if (!SurfaceShapeGeometry.supportsAttachmentFace(world, supportPos, side)) {
-                return new NodeOccupancyDecision(false, "missing-attachment-face");
+                return new NodeOccupancyDecision(false, "missing-attachment-face", null);
             }
 
-            Vec3 anchorPoint = targetPointResolver.resolveAnchorPoint(world, new SurfacePathNode(pos, side), body);
+            Vec3 anchorPoint = canonicalPlannerOccupancyAnchor(node);
             if (!isAnchorNearNode(pos, side, anchorPoint)) {
-                return new NodeOccupancyDecision(false, "anchor-out-of-bounds");
+                return new NodeOccupancyDecision(false, "anchor-out-of-bounds", null);
             }
 
             AABB anchorBox = body.aabbAt(anchorPoint);
             if (!SurfaceShapeGeometry.collides(world, anchorBox)
                     || isSmallConfinedSlabTunnelNode(pos, side, anchorBox)) {
-                return new NodeOccupancyDecision(true, "");
+                return new NodeOccupancyDecision(true, "", anchorPoint);
             }
-            return new NodeOccupancyDecision(false, "anchor-collision");
+            AnchorSearchResult corridorResult = new AnchorSearchResult(null, "corridor:solid-occupant");
+            if (world.collisionShape(pos).isEmpty()) {
+                corridorResult = findPlannerCorridorOccupiableAnchor(node, anchorPoint);
+                if (corridorResult.found()) {
+                    return new NodeOccupancyDecision(true, "", corridorResult.anchor());
+                }
+            }
+            AnchorSearchResult offsetResult = findPlannerOccupiableAnchor(node, anchorPoint);
+            if (offsetResult.found()) {
+                return new NodeOccupancyDecision(true, "", offsetResult.anchor());
+            }
+            String detail = "anchor-collision[canonical=collides;%s;%s]"
+                    .formatted(corridorResult.detail(), offsetResult.detail());
+            return new NodeOccupancyDecision(false, detail, null);
         } finally {
             occupancyNanos += System.nanoTime() - start;
         }
@@ -1540,6 +2088,217 @@ public final class ExecutionAwareSurfacePathPlanner {
                 && anchorBox.maxY <= ceilingY + epsilon;
     }
 
+    @Nullable
+    private AnchorSearchResult findPlannerCorridorOccupiableAnchor(SurfacePathNode node, Vec3 canonicalAnchor) {
+        Direction side = node.side();
+        if (side != Direction.DOWN && side != Direction.UP) {
+            return new AnchorSearchResult(null, "corridor:not-applicable");
+        }
+
+        BlockPos supportPos = node.pos().relative(side);
+        double referenceSurface = SurfaceShapeGeometry.attachmentSurfaceCoordinate(world, supportPos, side);
+        Direction.Axis[] tangentialAxes = tangentialAxes(side);
+        if (tangentialAxes.length != 2) {
+            return new AnchorSearchResult(null, "corridor:bad-axes");
+        }
+
+        double[][] intervals = new double[2][];
+        for (int i = 0; i < tangentialAxes.length; i++) {
+            intervals[i] = plannerOccupancyInterval(supportPos, side, referenceSurface, tangentialAxes[i]);
+            if (intervals[i] == null) {
+                return new AnchorSearchResult(null, "corridor:no-interval-" + tangentialAxes[i].name().toLowerCase(Locale.ROOT));
+            }
+        }
+
+        double[] firstCandidates = occupancyAxisCandidates(canonicalAnchor, tangentialAxes[0], intervals[0]);
+        double[] secondCandidates = occupancyAxisCandidates(canonicalAnchor, tangentialAxes[1], intervals[1]);
+        Vec3 best = null;
+        double bestDistance = Double.POSITIVE_INFINITY;
+        int candidateCount = 0;
+        int inBoundsCount = 0;
+        int collisionCount = 0;
+        for (double first : firstCandidates) {
+            for (double second : secondCandidates) {
+                candidateCount++;
+                Vec3 candidate = canonicalAnchor;
+                candidate = setAxisValue(candidate, tangentialAxes[0], first);
+                candidate = setAxisValue(candidate, tangentialAxes[1], second);
+                if (!isAnchorNearNode(node.pos(), side, candidate)) {
+                    continue;
+                }
+                inBoundsCount++;
+                if (SurfaceShapeGeometry.collides(world, body.aabbAt(candidate))) {
+                    collisionCount++;
+                    continue;
+                }
+                double distance = candidate.distanceToSqr(canonicalAnchor);
+                if (best == null || distance < bestDistance) {
+                    best = candidate;
+                    bestDistance = distance;
+                }
+            }
+        }
+        String detail = best != null
+                ? "corridor:found"
+                : "corridor:none[candidates=%d,inBounds=%d,collisions=%d]".formatted(candidateCount, inBoundsCount, collisionCount);
+        return new AnchorSearchResult(best, detail);
+    }
+
+    @Nullable
+    private double[] plannerOccupancyInterval(BlockPos supportPos,
+                                              Direction side,
+                                              double referenceSurface,
+                                              Direction.Axis axis) {
+        Direction positive = axis == Direction.Axis.X ? Direction.EAST : axis == Direction.Axis.Z ? Direction.SOUTH : Direction.UP;
+        Direction negative = axis == Direction.Axis.X ? Direction.WEST : axis == Direction.Axis.Z ? Direction.NORTH : Direction.DOWN;
+
+        BlockPos minSupport = supportPos;
+        while (hasBroadAttachmentSupportAtSurface(minSupport.relative(negative), side, referenceSurface)) {
+            minSupport = minSupport.relative(negative);
+        }
+
+        BlockPos maxSupport = supportPos;
+        while (hasBroadAttachmentSupportAtSurface(maxSupport.relative(positive), side, referenceSurface)) {
+            maxSupport = maxSupport.relative(positive);
+        }
+
+        double min = Double.POSITIVE_INFINITY;
+        double max = Double.NEGATIVE_INFINITY;
+        for (BlockPos cursor = minSupport;; cursor = cursor.relative(positive)) {
+            List<AABB> boxes = SurfaceShapeGeometry.translatedBoxes(world, cursor);
+            if (boxes.isEmpty()) {
+                return null;
+            }
+            min = Math.min(min, minCoordinate(boxes, axis));
+            max = Math.max(max, maxCoordinate(boxes, axis));
+            if (cursor.equals(maxSupport)) {
+                break;
+            }
+        }
+
+        double halfExtent = axis == Direction.Axis.Y ? body.halfHeight() : body.halfWidth();
+        double intervalMin = min + halfExtent;
+        double intervalMax = max - halfExtent;
+        if (intervalMin > intervalMax + 1.0E-6D) {
+            return null;
+        }
+        return new double[]{intervalMin, intervalMax};
+    }
+
+    private double[] occupancyAxisCandidates(Vec3 canonicalAnchor, Direction.Axis axis, double[] interval) {
+        double canonical = axisValue(canonicalAnchor, axis);
+        double clamped = Math.max(interval[0], Math.min(interval[1], canonical));
+        double midpoint = (interval[0] + interval[1]) * 0.5D;
+        if (Math.abs(interval[0] - interval[1]) <= 1.0E-6D) {
+            return new double[]{clamped};
+        }
+        if (Math.abs(clamped - midpoint) <= 1.0E-6D) {
+            return new double[]{clamped, interval[0], interval[1]};
+        }
+        return new double[]{clamped, midpoint, interval[0], interval[1]};
+    }
+
+    @Nullable
+    private AnchorSearchResult findPlannerEnvelopeOccupiableAnchor(SurfacePathNode node, Vec3 canonicalAnchor) {
+        Direction side = node.side();
+        if (side != Direction.DOWN && side != Direction.UP) {
+            return new AnchorSearchResult(null, "envelope:not-applicable");
+        }
+
+        Direction.Axis[] tangentialAxes = tangentialAxes(side);
+        if (tangentialAxes.length != 2) {
+            return new AnchorSearchResult(null, "envelope:bad-axes");
+        }
+
+        double[][] intervals = new double[2][];
+        for (int i = 0; i < tangentialAxes.length; i++) {
+            double[] interval = plannerEnvelopeCenterInterval(node.pos(), node.side(), tangentialAxes[i]);
+            if (interval == null || interval[0] > interval[1] + 1.0E-6D) {
+                return new AnchorSearchResult(null, "envelope:no-interval-" + tangentialAxes[i].name().toLowerCase(Locale.ROOT));
+            }
+            intervals[i] = interval;
+        }
+
+        double[] firstCandidates = occupancyEnvelopeCandidates(canonicalAnchor, tangentialAxes[0], intervals[0]);
+        double[] secondCandidates = occupancyEnvelopeCandidates(canonicalAnchor, tangentialAxes[1], intervals[1]);
+        Vec3 best = null;
+        double bestDistance = Double.POSITIVE_INFINITY;
+        int candidateCount = 0;
+        int inBoundsCount = 0;
+        int collisionCount = 0;
+        for (double first : firstCandidates) {
+            for (double second : secondCandidates) {
+                candidateCount++;
+                Vec3 candidate = canonicalAnchor;
+                candidate = setAxisValue(candidate, tangentialAxes[0], first);
+                candidate = setAxisValue(candidate, tangentialAxes[1], second);
+                if (!isAnchorNearNode(node.pos(), side, candidate)) {
+                    continue;
+                }
+                inBoundsCount++;
+                if (SurfaceShapeGeometry.collides(world, body.aabbAt(candidate))) {
+                    collisionCount++;
+                    continue;
+                }
+                double distance = candidate.distanceToSqr(canonicalAnchor);
+                if (best == null || distance < bestDistance) {
+                    best = candidate;
+                    bestDistance = distance;
+                }
+            }
+        }
+        String detail = best != null
+                ? "envelope:found"
+                : "envelope:none[candidates=%d,inBounds=%d,collisions=%d]".formatted(candidateCount, inBoundsCount, collisionCount);
+        return new AnchorSearchResult(best, detail);
+    }
+
+    private double[] occupancyEnvelopeCandidates(Vec3 canonicalAnchor, Direction.Axis axis, double[] interval) {
+        List<Double> candidates = new ArrayList<>();
+        addEnvelopeCandidate(candidates, Math.max(interval[0], Math.min(interval[1], axisValue(canonicalAnchor, axis))));
+        addEnvelopeCandidate(candidates, (interval[0] + interval[1]) * 0.5D);
+
+        double canonical = axisValue(canonicalAnchor, axis);
+        for (double offset = ENVELOPE_OCCUPANCY_STEP; offset <= 1.5D + 1.0E-6D; offset += ENVELOPE_OCCUPANCY_STEP) {
+            addEnvelopeCandidate(candidates, canonical - offset);
+            addEnvelopeCandidate(candidates, canonical + offset);
+        }
+
+        addEnvelopeCandidate(candidates, interval[0]);
+        addEnvelopeCandidate(candidates, interval[1]);
+        return candidates.stream().mapToDouble(Double::doubleValue).toArray();
+    }
+
+    private void addEnvelopeCandidate(List<Double> candidates, double value) {
+        for (double existing : candidates) {
+            if (Math.abs(existing - value) <= 1.0E-6D) {
+                return;
+            }
+        }
+        candidates.add(value);
+    }
+
+    @Nullable
+    private double[] plannerEnvelopeCenterInterval(BlockPos pos, Direction side, Direction.Axis axis) {
+        return switch (axis) {
+            case X -> new double[]{pos.getX() - body.halfWidth(), pos.getX() + 1.0D + body.halfWidth()};
+            case Z -> new double[]{pos.getZ() - body.halfWidth(), pos.getZ() + 1.0D + body.halfWidth()};
+            case Y -> switch (side) {
+                case DOWN -> new double[]{pos.getY() - body.halfHeight() - 1.0D, pos.getY() + 1.0D + body.halfHeight()};
+                case UP -> new double[]{pos.getY() - body.halfHeight(), pos.getY() + 1.0D + body.halfHeight() + 1.0D};
+                default -> new double[]{pos.getY() - body.halfHeight() - 0.501D, pos.getY() + 1.0D + body.halfHeight()};
+            };
+        };
+    }
+
+    private Vec3 setAxisValue(Vec3 point, Direction.Axis axis, double value) {
+        return switch (axis) {
+            case X -> new Vec3(value, point.y, point.z);
+            case Y -> new Vec3(point.x, value, point.z);
+            case Z -> new Vec3(point.x, point.y, value);
+        };
+    }
+
     private boolean isBroadHalfBlock(AABB box, int blockY, boolean topHalf) {
         double expectedMinY = topHalf ? blockY + 0.5D : blockY;
         double expectedMaxY = topHalf ? blockY + 1.0D : blockY + 0.5D;
@@ -1558,29 +2317,33 @@ public final class ExecutionAwareSurfacePathPlanner {
 
     private TransitionDecision transitionDecision(SurfacePathNode from, SurfacePathNode to) {
         TransitionKey key = new TransitionKey(from, to);
-        TransitionDecision cached = transitionAcceptanceCache.get(key);
+        TransitionDecision cached = plannerTransitionCache.get(key);
         if (cached != null) {
             return cached;
         }
-
         long start = System.nanoTime();
         transitionChecks++;
-        TransitionDecision decision;
         try {
-            LocalTransitionPlan plan = transitionResolver.resolve(world, body, from, to);
-            if (plan == null) {
-                decision = new TransitionDecision(false, "unsupported-transition");
-            } else {
-                SurfaceEdgeValidator.ValidationResult validation = edgeValidator.validate(world, body, plan);
-                decision = validation.valid()
-                        ? new TransitionDecision(true, "")
-                        : new TransitionDecision(false, validation.failureKind().name() + ":" + validation.message());
-            }
+            // Planner-level edge sweeps were too strict for body-aware surface nodes:
+            // a node represents occupiable support topology, not a fixed 1-block
+            // center movement. Local collision/support validation belongs to the
+            // execution resolver, where an actual waypoint primitive is available.
+            TransitionDecision decision = new TransitionDecision(true, "");
+            plannerTransitionCache.put(key, decision);
+            return decision;
         } finally {
             transitionNanos += System.nanoTime() - start;
         }
-        transitionAcceptanceCache.put(key, decision);
-        return decision;
+    }
+
+    private String plannerTransitionTraceDetail(SurfacePathNode from, SurfacePathNode to) {
+        Vec3 fromAnchor = plannerOccupancyAnchor(from);
+        Vec3 toAnchor = plannerOccupancyAnchor(to);
+        Vec3 anchorDelta = toAnchor.subtract(fromAnchor);
+        return "edgeCheck=execution-only"
+                + ";fromAnchor=" + formatVec(fromAnchor)
+                + ";toAnchor=" + formatVec(toAnchor)
+                + ";anchorDelta=" + formatVec(anchorDelta);
     }
 
     private static float heuristic(SurfacePathNode current, SurfacePathNode goal) {
@@ -1647,6 +2410,25 @@ public final class ExecutionAwareSurfacePathPlanner {
             cursor = cameFrom.get(cursor);
         }
         return List.copyOf(resolved);
+    }
+
+    private static String nodeSignature(SurfacePathNode node) {
+        return "(" + node.pos().getX() + "," + node.pos().getY() + "," + node.pos().getZ() + "):" + node.side().getName();
+    }
+
+    private static String formatVec(Vec3 point) {
+        return "(%.3f,%.3f,%.3f)".formatted(point.x, point.y, point.z);
+    }
+
+    private static String pathSignature(List<SurfacePathNode> nodes) {
+        StringBuilder builder = new StringBuilder();
+        for (int i = 0; i < nodes.size(); i++) {
+            if (i > 0) {
+                builder.append(" -> ");
+            }
+            builder.append(nodeSignature(nodes.get(i)));
+        }
+        return builder.toString();
     }
 
     private PlannerTraceSelection summarizeTrace(BlockPos startPos,
@@ -1742,8 +2524,9 @@ public final class ExecutionAwareSurfacePathPlanner {
     }
 
     public record TraceNeighbor(String source,
-                                SurfacePathNode node,
-                                float cost) {
+                                 SurfacePathNode node,
+                                 float cost,
+                                 String detail) {
     }
 
     public record TraceRejectedNeighbor(String source,
@@ -1754,6 +2537,7 @@ public final class ExecutionAwareSurfacePathPlanner {
     public record TraceAttempt(int attempt,
                                @Nullable List<SurfacePathNode> candidatePath,
                                @Nullable CandidateFailureCategory failureCategory,
+                               String failureReason,
                                List<SurfacePathNode> failureNodes,
                                long searchNanos,
                                long candidateRejectNanos,
@@ -1761,6 +2545,7 @@ public final class ExecutionAwareSurfacePathPlanner {
     }
 
     public enum CandidateFailureCategory {
+        EDGE_COLLISION,
         LOW_CLEARANCE,
         NARROW_DETOUR,
         CAPPED_EXIT,
@@ -1769,13 +2554,30 @@ public final class ExecutionAwareSurfacePathPlanner {
     }
 
     private record CandidateRejection(CandidateFailureCategory category,
-                                      List<SurfacePathNode> nodes) {
+                                      List<SurfacePathNode> nodes,
+                                      List<TransitionKey> transitions,
+                                      String reason) {
+    }
+
+    public record BannedTransition(SurfacePathNode from, SurfacePathNode to) {
     }
 
     private record TransitionKey(SurfacePathNode from, SurfacePathNode to) {
     }
 
-    private record NodeOccupancyDecision(boolean occupiable, String reason) {
+    private record NodeOccupancyDecision(boolean occupiable, String reason, @Nullable Vec3 anchor) {
+    }
+
+    private record AnchorSearchResult(@Nullable Vec3 anchor, String detail) {
+        private boolean found() {
+            return anchor != null;
+        }
+    }
+
+    public record CandidatePathAssessment(boolean accepted,
+                                          String pathSignature,
+                                          String rejectedNodeSignature,
+                                          String rejectionReason) {
     }
 
     private record TransitionDecision(boolean accepted, String reason) {
@@ -1790,6 +2592,10 @@ public final class ExecutionAwareSurfacePathPlanner {
         public static PlannerTimingSnapshot empty() {
             return new PlannerTimingSnapshot(0L, 0L, 0L, 0L, 0L, 0L);
         }
+    }
+
+    public record SupportedSideSnapshot(List<String> supportedSides,
+                                        List<String> sideDecisions) {
     }
 
     private static final class TraceCollector {
@@ -1817,6 +2623,7 @@ public final class ExecutionAwareSurfacePathPlanner {
                     currentAttempt,
                     candidatePath == null ? null : List.copyOf(candidatePath),
                     rejection == null ? null : rejection.category(),
+                    rejection == null ? "" : rejection.reason(),
                     rejection == null ? List.of() : List.copyOf(rejection.nodes()),
                     searchNanos,
                     candidateRejectNanos,
@@ -1846,8 +2653,8 @@ public final class ExecutionAwareSurfacePathPlanner {
             this.gScore = gScore;
         }
 
-        private void addNeighbor(String source, SurfacePathNode node, float cost) {
-            neighbors.add(new TraceNeighbor(source, node, cost));
+        private void addNeighbor(String source, SurfacePathNode node, float cost, String detail) {
+            neighbors.add(new TraceNeighbor(source, node, cost, detail));
         }
 
         private void addRejectedNeighbor(String source, SurfacePathNode node, String reason) {

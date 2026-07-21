@@ -1,0 +1,4 @@
+interface:
+  display_name: "Arachnid Climb Handoff"
+  short_description: "Continue the arachnid climbing system work"
+  default_prompt: "Use $arachnid-climb-handoff to continue the spider-style climbing system work in this workspace."

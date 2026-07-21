@@ -16,8 +16,10 @@ public record TopLevelExecutionDiagnostics(
         boolean referencePathExecutable,
         String referencePathExecutionMessage,
         boolean resolvedPathMatchesReference,
+        PlannerDecisionSummary plannerDecision,
         PlannerTraceSummary plannerTrace,
-        TimingSummary timing
+        TimingSummary timing,
+        List<String> executionTrace
 ) {
 
     public static TopLevelExecutionDiagnostics empty() {
@@ -35,8 +37,10 @@ public record TopLevelExecutionDiagnostics(
                 false,
                 "",
                 false,
+                PlannerDecisionSummary.empty(),
                 PlannerTraceSummary.empty(),
-                TimingSummary.empty()
+                TimingSummary.empty(),
+                List.of()
         );
     }
 
@@ -55,9 +59,75 @@ public record TopLevelExecutionDiagnostics(
                 referencePathExecutable,
                 referencePathExecutionMessage,
                 resolvedPathMatchesReference,
+                plannerDecision,
                 plannerTrace,
-                timing
+                timing,
+                executionTrace
         );
+    }
+
+    public TopLevelExecutionDiagnostics withExecutionTrace(List<String> executionTrace) {
+        return new TopLevelExecutionDiagnostics(
+                pathSource,
+                resolvedPathSignature,
+                resolvedPathNodeCount,
+                resolvedPathExecutable,
+                resolvedPathExecutionMessage,
+                resolvedPathFailedEdgeIndex,
+                resolvedPathFailedEdge,
+                referencePathAvailable,
+                referencePathSignature,
+                referencePathNodeCount,
+                referencePathExecutable,
+                referencePathExecutionMessage,
+                resolvedPathMatchesReference,
+                plannerDecision,
+                plannerTrace,
+                timing,
+                List.copyOf(executionTrace)
+        );
+    }
+
+    public record PlannerDecisionSummary(
+            boolean executionAwarePathFound,
+            boolean executionAwareTraceGenerated,
+            String executionAwareRejectionReason,
+            boolean directPathFound,
+            boolean directPathAccepted,
+            String directPathRejectionReason,
+            String directPathSignature,
+            String directPathRejectedNode,
+            boolean plannerFallbackPathFound,
+            boolean plannerFallbackAccepted,
+            String plannerFallbackRejectionReason,
+            String plannerFallbackPathSignature,
+            String plannerFallbackRejectedNode,
+            List<String> startSupportedSides,
+            List<String> goalSupportedSides,
+            List<String> startSideDecisions,
+            List<String> goalSideDecisions
+    ) {
+        public static PlannerDecisionSummary empty() {
+            return new PlannerDecisionSummary(
+                    false,
+                    false,
+                    "",
+                    false,
+                    false,
+                    "",
+                    "",
+                    "",
+                    false,
+                    false,
+                    "",
+                    "",
+                    "",
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    List.of()
+            );
+        }
     }
 
     public record PlannerTraceSummary(
@@ -79,7 +149,11 @@ public record TopLevelExecutionDiagnostics(
     public record PlannerAttemptSummary(
             int attempt,
             String candidatePathSignature,
+            boolean candidateExecutable,
+            String candidateExecutionMessage,
+            String candidateFailedEdge,
             String failureCategory,
+            String failureReason,
             String failureNodesSignature,
             long searchNanos,
             long candidateRejectNanos,
