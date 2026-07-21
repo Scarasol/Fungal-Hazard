@@ -67,6 +67,7 @@ public final class TopLevelExecutionReportWriter {
             numberField(builder, 3, "totalObservations", summary.totalObservations(), true);
             numberField(builder, 3, "completedObservations", summary.completedObservations(), true);
             numberField(builder, 3, "passedObservations", summary.passedObservations(), true);
+            numberField(builder, 3, "evaluatedObservations", summary.evaluatedObservations(), true);
             numberField(builder, 3, "correctObservations", summary.correctObservations(), true);
             numberField(builder, 3, "passRate", summary.passRate(), true);
             numberField(builder, 3, "correctnessRate", summary.correctnessRate(), true);
@@ -93,6 +94,7 @@ public final class TopLevelExecutionReportWriter {
             field(builder, 3, "scenarioName", observation.scenarioName(), true);
             field(builder, 3, "status", observation.status().name(), true);
             booleanField(builder, 3, "success", observation.success(), true);
+            booleanField(builder, 3, "correctnessEvaluated", observation.correctnessEvaluated(), true);
             booleanField(builder, 3, "correct", observation.correct(), true);
             numberField(builder, 3, "runtimeNanos", observation.runtimeNanos(), true);
             numberField(builder, 3, "tickCount", observation.tickCount(), true);
@@ -103,7 +105,9 @@ public final class TopLevelExecutionReportWriter {
             numberField(builder, 3, "maxPauseStreak", observation.maxPauseStreak(), true);
             numberField(builder, 3, "recoveryCount", observation.recoveryCount(), true);
             numberField(builder, 3, "replanCount", observation.replanCount(), true);
-            booleanField(builder, 3, "staticReplanViolation", observation.replanCount() > 0 || observation.recoveryCount() > 0, true);
+            numberField(builder, 3, "recoveryAttemptCount", observation.recoveryAttemptCount(), true);
+            numberField(builder, 3, "replanAttemptCount", observation.replanAttemptCount(), true);
+            booleanField(builder, 3, "staticReplanViolation", observation.staticRecoveryOrReplanAttempted(), true);
             field(builder, 3, "message", observation.message(), true);
             builder.append(indent(3)).append("\"timing\": {\n");
             numberField(builder, 4, "materializeNanos", observation.diagnostics().timing().materializeNanos(), true);
@@ -111,6 +115,7 @@ public final class TopLevelExecutionReportWriter {
             numberField(builder, 4, "diagnosticsNanos", observation.diagnostics().timing().diagnosticsNanos(), true);
             numberField(builder, 4, "followNanos", observation.diagnostics().timing().followNanos(), true);
             numberField(builder, 4, "executionAwarePlanningNanos", observation.diagnostics().timing().executionAwarePlanningNanos(), true);
+            numberField(builder, 4, "plannerTraceNanos", observation.diagnostics().timing().plannerTraceNanos(), true);
             numberField(builder, 4, "directAStarNanos", observation.diagnostics().timing().directAStarNanos(), true);
             numberField(builder, 4, "plannerFallbackNanos", observation.diagnostics().timing().plannerFallbackNanos(), true);
             numberField(builder, 4, "plannerSearchNanos", observation.diagnostics().timing().plannerSearchNanos(), true);
@@ -135,6 +140,7 @@ public final class TopLevelExecutionReportWriter {
             field(builder, 4, "referencePathExecutionMessage", observation.diagnostics().referencePathExecutionMessage(), true);
             booleanField(builder, 4, "resolvedPathMatchesReference", observation.diagnostics().resolvedPathMatchesReference(), true);
             stringArrayField(builder, 4, "executionTrace", observation.diagnostics().executionTrace(), true);
+            field(builder, 4, "executionTickTracePath", observation.diagnostics().executionTickTracePath(), true);
             builder.append(indent(4)).append("\"plannerDecision\": {\n");
             booleanField(builder, 5, "executionAwarePathFound", observation.diagnostics().plannerDecision().executionAwarePathFound(), true);
             booleanField(builder, 5, "executionAwareTraceGenerated", observation.diagnostics().plannerDecision().executionAwareTraceGenerated(), true);

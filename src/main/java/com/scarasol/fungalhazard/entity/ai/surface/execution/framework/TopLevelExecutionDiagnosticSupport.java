@@ -57,7 +57,8 @@ public final class TopLevelExecutionDiagnosticSupport {
                 plannerDecision,
                 plannerTrace,
                 TopLevelExecutionDiagnostics.TimingSummary.empty(),
-                List.of()
+                List.of(),
+                ""
         );
     }
 

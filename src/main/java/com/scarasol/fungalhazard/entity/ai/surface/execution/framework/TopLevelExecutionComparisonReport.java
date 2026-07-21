@@ -33,6 +33,7 @@ public record TopLevelExecutionComparisonReport(
             int totalObservations,
             int completedObservations,
             int passedObservations,
+            int evaluatedObservations,
             int correctObservations,
             double passRate,
             double correctnessRate,
@@ -46,6 +47,7 @@ public record TopLevelExecutionComparisonReport(
         private int total;
         private int completed;
         private int passed;
+        private int evaluated;
         private int correct;
         private long tickSum;
         private int tickCount;
@@ -62,8 +64,11 @@ public record TopLevelExecutionComparisonReport(
             if (observation.status() == TopLevelExecutionObservationStatus.PASSED) {
                 passed++;
             }
-            if (observation.correct()) {
-                correct++;
+            if (observation.correctnessEvaluated()) {
+                evaluated++;
+                if (observation.correct()) {
+                    correct++;
+                }
             }
             if (observation.tickCount() >= 0) {
                 tickSum += observation.tickCount();
@@ -84,9 +89,10 @@ public record TopLevelExecutionComparisonReport(
                     total,
                     completed,
                     passed,
+                    evaluated,
                     correct,
                     total == 0 ? 0.0D : (double) passed / (double) total,
-                    total == 0 ? 0.0D : (double) correct / (double) total,
+                    evaluated == 0 ? -1.0D : (double) correct / (double) evaluated,
                     tickCount == 0 ? -1.0D : (double) tickSum / (double) tickCount,
                     stepLengthCount == 0 ? -1.0D : stepLengthSum / (double) stepLengthCount,
                     runtimeCount == 0 ? -1.0D : runtimeMillisSum / (double) runtimeCount

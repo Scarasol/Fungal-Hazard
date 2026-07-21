@@ -17,6 +17,24 @@ public record SurfacePathFollowerResult(
         int replanCount,
         Vec3 finalPosition,
         String message,
-        List<String> executionTrace
+        List<String> executionTrace,
+        List<SurfacePathFollowerTickTrace> tickTrace
 ) {
+
+    public int recoveryAttemptCount() {
+        return Math.max(recoveryCount, countTraceEvents("recovery-start "));
+    }
+
+    public int replanAttemptCount() {
+        return Math.max(replanCount, countTraceEvents("replan-start "));
+    }
+
+    private int countTraceEvents(String prefix) {
+        if (executionTrace == null || executionTrace.isEmpty()) {
+            return 0;
+        }
+        return (int) executionTrace.stream()
+                .filter(event -> event != null && event.startsWith(prefix))
+                .count();
+    }
 }

@@ -1,0 +1,516 @@
+{
+  "version": 1,
+  "name": "case1",
+  "startAnchor": {
+    "x": 2,
+    "y": 1,
+    "z": 1,
+    "side": "DOWN"
+  },
+  "goalAnchor": {
+    "x": 2,
+    "y": 1,
+    "z": 10,
+    "side": "DOWN"
+  },
+  "blocks": [
+    {
+      "x": 0,
+      "y": 0,
+      "z": 0,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 0,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 0,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": 0,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 1,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 1,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 1,
+      "blockId": "minecraft:dispenser",
+      "properties": {
+        "facing": "up",
+        "triggered": "false"
+      }
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": 1,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 2,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 2,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 2,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": 2,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 3,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 3,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 3,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": 3,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 4,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 4,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 4,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": 4,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 0,
+      "y": 2,
+      "z": 4,
+      "blockId": "minecraft:oak_log",
+      "properties": {
+        "axis": "z"
+      }
+    },
+    {
+      "x": 1,
+      "y": 2,
+      "z": 4,
+      "blockId": "minecraft:oak_log",
+      "properties": {
+        "axis": "z"
+      }
+    },
+    {
+      "x": 2,
+      "y": 2,
+      "z": 4,
+      "blockId": "minecraft:oak_log",
+      "properties": {
+        "axis": "z"
+      }
+    },
+    {
+      "x": 3,
+      "y": 2,
+      "z": 4,
+      "blockId": "minecraft:oak_log",
+      "properties": {
+        "axis": "z"
+      }
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 5,
+      "blockId": "minecraft:dirt",
+      "properties": {}
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 5,
+      "blockId": "minecraft:dirt",
+      "properties": {}
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 5,
+      "blockId": "minecraft:dirt",
+      "properties": {}
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": 5,
+      "blockId": "minecraft:dirt",
+      "properties": {}
+    },
+    {
+      "x": 0,
+      "y": 1,
+      "z": 5,
+      "blockId": "minecraft:oak_log",
+      "properties": {
+        "axis": "y"
+      }
+    },
+    {
+      "x": 1,
+      "y": 1,
+      "z": 5,
+      "blockId": "minecraft:oak_log",
+      "properties": {
+        "axis": "y"
+      }
+    },
+    {
+      "x": 2,
+      "y": 1,
+      "z": 5,
+      "blockId": "minecraft:oak_log",
+      "properties": {
+        "axis": "y"
+      }
+    },
+    {
+      "x": 3,
+      "y": 1,
+      "z": 5,
+      "blockId": "minecraft:oak_log",
+      "properties": {
+        "axis": "y"
+      }
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 6,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 6,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 6,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": 6,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 7,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 7,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 7,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": 7,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 8,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 8,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 8,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": 8,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 9,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 9,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 9,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": 9,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 10,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 10,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 10,
+      "blockId": "minecraft:dropper",
+      "properties": {
+        "facing": "up",
+        "triggered": "false"
+      }
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": 10,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 11,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 11,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 11,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": 11,
+      "blockId": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    }
+  ]
+}

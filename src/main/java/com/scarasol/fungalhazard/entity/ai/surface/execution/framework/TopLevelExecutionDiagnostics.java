@@ -19,7 +19,8 @@ public record TopLevelExecutionDiagnostics(
         PlannerDecisionSummary plannerDecision,
         PlannerTraceSummary plannerTrace,
         TimingSummary timing,
-        List<String> executionTrace
+        List<String> executionTrace,
+        String executionTickTracePath
 ) {
 
     public static TopLevelExecutionDiagnostics empty() {
@@ -40,7 +41,8 @@ public record TopLevelExecutionDiagnostics(
                 PlannerDecisionSummary.empty(),
                 PlannerTraceSummary.empty(),
                 TimingSummary.empty(),
-                List.of()
+                List.of(),
+                ""
         );
     }
 
@@ -62,7 +64,8 @@ public record TopLevelExecutionDiagnostics(
                 plannerDecision,
                 plannerTrace,
                 timing,
-                executionTrace
+                executionTrace,
+                executionTickTracePath
         );
     }
 
@@ -84,7 +87,31 @@ public record TopLevelExecutionDiagnostics(
                 plannerDecision,
                 plannerTrace,
                 timing,
-                List.copyOf(executionTrace)
+                List.copyOf(executionTrace),
+                executionTickTracePath
+        );
+    }
+
+    public TopLevelExecutionDiagnostics withExecutionTickTracePath(String executionTickTracePath) {
+        return new TopLevelExecutionDiagnostics(
+                pathSource,
+                resolvedPathSignature,
+                resolvedPathNodeCount,
+                resolvedPathExecutable,
+                resolvedPathExecutionMessage,
+                resolvedPathFailedEdgeIndex,
+                resolvedPathFailedEdge,
+                referencePathAvailable,
+                referencePathSignature,
+                referencePathNodeCount,
+                referencePathExecutable,
+                referencePathExecutionMessage,
+                resolvedPathMatchesReference,
+                plannerDecision,
+                plannerTrace,
+                timing,
+                executionTrace,
+                executionTickTracePath == null ? "" : executionTickTracePath
         );
     }
 
@@ -167,6 +194,7 @@ public record TopLevelExecutionDiagnostics(
             long diagnosticsNanos,
             long followNanos,
             long executionAwarePlanningNanos,
+            long plannerTraceNanos,
             long directAStarNanos,
             long plannerFallbackNanos,
             long plannerSearchNanos,
@@ -177,7 +205,7 @@ public record TopLevelExecutionDiagnostics(
             long plannerTransitionChecks
     ) {
         public static TimingSummary empty() {
-            return new TimingSummary(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L);
+            return new TimingSummary(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L);
         }
     }
 }

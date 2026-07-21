@@ -16,17 +16,30 @@ final class SurfaceExecutionCaseGameTestSupport {
 
     private static final String INCLUDE_INSPECTION_CASES_PROPERTY = "fh.gametest.inspectionCases";
     private static final String INCLUDE_INSPECTION_CASES_ENV = "FH_GAMETEST_INSPECTION_CASES";
+    private static final String USE_LOCAL_CASES_PROPERTY = "fh.gametest.localCases";
+    private static final String USE_LOCAL_CASES_ENV = "FH_GAMETEST_LOCAL_CASES";
 
     private SurfaceExecutionCaseGameTestSupport() {
     }
 
     static List<SurfaceExecutionCaseStore.LoadedCase> loadCases() {
+        boolean useLocalCases = Boolean.getBoolean(USE_LOCAL_CASES_PROPERTY)
+                || Boolean.parseBoolean(System.getenv(USE_LOCAL_CASES_ENV));
+        if (!useLocalCases) {
+            return SurfaceExecutionCaseStore.loadBundled();
+        }
+
         boolean includeInspectionCases = Boolean.getBoolean(INCLUDE_INSPECTION_CASES_PROPERTY)
                 || Boolean.parseBoolean(System.getenv(INCLUDE_INSPECTION_CASES_ENV));
-        return SurfaceExecutionCaseStore.loadMatching(path -> {
+        List<SurfaceExecutionCaseStore.LoadedCase> localCases = SurfaceExecutionCaseStore.loadMatching(path -> {
             String fileName = path.getFileName().toString();
             return includeInspectionCases || fileName.matches("case\\d+\\.json");
         });
+        if (localCases.isEmpty()) {
+            throw new IllegalStateException("local surface case mode selected but no cases were found in "
+                    + SurfaceExecutionCaseStore.caseDirectory().toAbsolutePath());
+        }
+        return localCases;
     }
 
     static Map<String, TopLevelGameTestFixture> toFixtures(List<SurfaceExecutionCaseStore.LoadedCase> cases) {

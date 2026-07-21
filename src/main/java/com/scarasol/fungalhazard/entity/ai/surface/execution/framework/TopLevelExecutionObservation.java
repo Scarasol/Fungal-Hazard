@@ -10,6 +10,7 @@ public record TopLevelExecutionObservation(
         TopLevelExecutionObservationStatus status,
         boolean success,
         boolean correct,
+        boolean correctnessEvaluated,
         long runtimeNanos,
         int tickCount,
         int pathNodeCount,
@@ -39,6 +40,7 @@ public record TopLevelExecutionObservation(
                 TopLevelExecutionObservationStatus.NOT_IMPLEMENTED,
                 false,
                 false,
+                false,
                 -1L,
                 -1,
                 -1,
@@ -56,5 +58,26 @@ public record TopLevelExecutionObservation(
     public boolean completed() {
         return status == TopLevelExecutionObservationStatus.PASSED
                 || status == TopLevelExecutionObservationStatus.FAILED;
+    }
+
+    public int recoveryAttemptCount() {
+        return Math.max(recoveryCount, countTraceEvents("recovery-start "));
+    }
+
+    public int replanAttemptCount() {
+        return Math.max(replanCount, countTraceEvents("replan-start "));
+    }
+
+    public boolean staticRecoveryOrReplanAttempted() {
+        return recoveryAttemptCount() > 0 || replanAttemptCount() > 0;
+    }
+
+    private int countTraceEvents(String prefix) {
+        if (diagnostics == null || diagnostics.executionTrace() == null) {
+            return 0;
+        }
+        return (int) diagnostics.executionTrace().stream()
+                .filter(event -> event != null && event.startsWith(prefix))
+                .count();
     }
 }

@@ -34,6 +34,9 @@ import java.util.Map;
 
 final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdapter {
 
+    private static final String TRACE_CASES_PROPERTY = "fh.gametest.traceCases";
+    private static final String TRACE_CASES_ENV = "FH_GAMETEST_TRACE_CASES";
+
     private final TopLevelImplementationId implementationId;
     private final ServerLevel level;
     private final BlockPos origin;
@@ -105,6 +108,7 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
                     diagnosticsNanos,
                     0L,
                     resolvedPath.executionAwarePlanningNanos(),
+                    resolvedPath.plannerTraceNanos(),
                     resolvedPath.directAStarNanos(),
                     resolvedPath.plannerFallbackNanos(),
                     resolvedPath.plannerTiming().searchNanos(),
@@ -120,17 +124,31 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
             }
 
             SurfacePathFollower follower = new SurfacePathFollower(
-                    followerConfig.withStepDistancePerTick(speedProfile.stepDistancePerTick())
+                    followerConfig
+                            .withStepDistancePerTick(speedProfile.stepDistancePerTick())
+                            .withTickTrace(implementationId == TopLevelImplementationId.OUR_V2)
             );
             long followStart = System.nanoTime();
             SurfacePathFollowerResult result = follower.follow(new LevelSurfaceWorldView(level), body, resolvedPath.path());
             long followNanos = System.nanoTime() - followStart;
+            String tickTracePath = "";
+            if (shouldWriteTickTrace(scenario.name(), result)) {
+                tickTracePath = SurfaceExecutionTickTraceWriter.write(
+                        Path.of("logs"),
+                        implementationId.name().toLowerCase(java.util.Locale.ROOT),
+                        bodyProfile,
+                        scenario.name(),
+                        resolvedPath.source(),
+                        result
+                ).toString();
+            }
             diagnostics = diagnostics.withTiming(new TopLevelExecutionDiagnostics.TimingSummary(
                     materializeNanos,
                     resolvePathNanos,
                     diagnosticsNanos,
                     followNanos,
                     resolvedPath.executionAwarePlanningNanos(),
+                    resolvedPath.plannerTraceNanos(),
                     resolvedPath.directAStarNanos(),
                     resolvedPath.plannerFallbackNanos(),
                     resolvedPath.plannerTiming().searchNanos(),
@@ -139,7 +157,7 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
                     resolvedPath.plannerTiming().occupancyChecks(),
                     resolvedPath.plannerTiming().transitionNanos(),
                     resolvedPath.plannerTiming().transitionChecks()
-            )).withExecutionTrace(result.executionTrace());
+            )).withExecutionTrace(result.executionTrace()).withExecutionTickTracePath(tickTracePath);
             TopLevelExecutionObservationStatus status = result.success()
                     ? TopLevelExecutionObservationStatus.PASSED
                     : TopLevelExecutionObservationStatus.FAILED;
@@ -183,6 +201,8 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
                 bodyProfile,
                 status
         );
+        boolean correctnessEvaluated = implementationId == TopLevelImplementationId.OUR_V2
+                && SurfaceExecutionCaseExpectations.expectedSuccess(scenario.name(), bodyProfile) != null;
         boolean success = status == TopLevelExecutionObservationStatus.PASSED;
         return new TopLevelExecutionObservation(
                 implementationId,
@@ -194,6 +214,7 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
                 status,
                 success,
                 implementationId == TopLevelImplementationId.OUR_V2 ? correct : success,
+                correctnessEvaluated,
                 System.nanoTime() - startNanos,
                 tickCount,
                 pathNodeCount,
@@ -218,6 +239,7 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
                     0L,
                     0L,
                     0L,
+                    0L,
                     ExecutionAwareSurfacePathPlanner.PlannerTimingSnapshot.empty()
             );
         }
@@ -227,84 +249,65 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
         TopLevelExecutionDiagnostics.PlannerTraceSummary plannerTrace = TopLevelExecutionDiagnostics.PlannerTraceSummary.empty();
         TopLevelExecutionDiagnostics.PlannerDecisionSummary plannerDecision = TopLevelExecutionDiagnostics.PlannerDecisionSummary.empty();
         long executionAwarePlanningNanos = 0L;
+        long plannerTraceNanos = 0L;
         long directAStarNanos = 0L;
         long plannerFallbackNanos = 0L;
         if (implementationId == TopLevelImplementationId.OUR_V2) {
-            executionAwarePlanner = new ExecutionAwareSurfacePathPlanner(
+            ExecutionAwareSurfacePathPlanner planner = new ExecutionAwareSurfacePathPlanner(
                     world,
                     body,
                     new com.scarasol.fungalhazard.entity.ai.surface.execution.LocalTransitionResolver(),
                     new com.scarasol.fungalhazard.entity.ai.surface.execution.SurfaceEdgeValidator()
             );
+            executionAwarePlanner = planner;
             ExecutionAwareSurfacePathPlanner.SupportedSideSnapshot startSupport =
-                    executionAwarePlanner.inspectSupportedSides(placement.startPos());
+                    planner.inspectSupportedSides(placement.startPos());
             ExecutionAwareSurfacePathPlanner.SupportedSideSnapshot goalSupport =
-                    executionAwarePlanner.inspectSupportedSides(placement.goalPos());
-            List<SurfacePathNode> executionAware;
-            boolean executionAwareTraceGenerated = false;
-            long executionAwareStart = System.nanoTime();
-            if (shouldTraceScenario(scenarioName)) {
-                List<ExecutionAwareSurfacePathPlanner.PlannerTraceSelection> selections =
-                        executionAwarePlanner.traceAllBetweenAnchors(placement.startPos(), placement.goalPos());
-                ExecutionAwareSurfacePathPlanner.PlannerTraceSelection selection =
-                        selections.isEmpty() ? null : selections.get(0);
-                if (selection != null) {
-                    plannerTrace = writePlannerTrace(scenarioName, placement, selection, selections);
-                    executionAwareTraceGenerated = true;
-                    executionAware = selection.trace().path();
-                } else {
-                    executionAware = null;
-                }
-            } else {
-                executionAware = executionAwarePlanner.findBestPath(placement.startPos(), placement.goalPos());
-                if ((executionAware == null || executionAware.isEmpty()) && shouldTraceFailedScenario()) {
-                    List<ExecutionAwareSurfacePathPlanner.PlannerTraceSelection> selections =
-                            executionAwarePlanner.traceAllBetweenAnchors(placement.startPos(), placement.goalPos());
-                    ExecutionAwareSurfacePathPlanner.PlannerTraceSelection selection =
-                            selections.isEmpty() ? null : selections.get(0);
-                    if (selection != null) {
-                        plannerTrace = writePlannerTrace(scenarioName, placement, selection, selections);
-                        executionAwareTraceGenerated = true;
-                        executionAware = selection.trace().path();
-                    }
-                }
-            }
-            executionAwarePlanningNanos = System.nanoTime() - executionAwareStart;
-            boolean executionAwareFound = executionAware != null && !executionAware.isEmpty();
+                    planner.inspectSupportedSides(placement.goalPos());
+
+            SurfaceExecutionCaseDiagnosticProbe.Result<PrimaryPlannerResult, TopLevelExecutionDiagnostics.PlannerTraceSummary> probe =
+                    SurfaceExecutionCaseDiagnosticProbe.run(
+                            () -> {
+                                List<SurfacePathNode> path = planner.findBestPath(placement.startPos(), placement.goalPos());
+                                return new PrimaryPlannerResult(path, planner.timingSnapshot());
+                            },
+                            primary -> {
+                                if (!primary.path().isEmpty() && !shouldTraceScenario(scenarioName)) {
+                                    return TopLevelExecutionDiagnostics.PlannerTraceSummary.empty();
+                                }
+                                List<ExecutionAwareSurfacePathPlanner.PlannerTraceSelection> selections =
+                                        planner.traceAllBetweenAnchors(placement.startPos(), placement.goalPos());
+                                if (selections.isEmpty()) {
+                                    return writePlannerNoSelectionTrace(
+                                            scenarioName,
+                                            placement,
+                                            startSupport,
+                                            goalSupport,
+                                            primary.timing()
+                                    );
+                                }
+                                return writePlannerTrace(
+                                        scenarioName,
+                                        placement,
+                                        selections.get(0),
+                                        selections,
+                                        primary.timing()
+                                );
+                            }
+                    );
+
+            PrimaryPlannerResult primary = probe.productionResult();
+            plannerTrace = probe.diagnosticResult();
+            executionAwarePlanningNanos = probe.productionNanos();
+            plannerTraceNanos = primary.path().isEmpty() || shouldTraceScenario(scenarioName)
+                    ? probe.diagnosticNanos()
+                    : 0L;
+            SurfaceExecutionCasePathPolicy.PathChoice pathChoice = SurfaceExecutionCasePathPolicy.selectV2(primary.path());
+            boolean executionAwareFound = !pathChoice.path().isEmpty();
+            boolean executionAwareTraceGenerated = plannerTrace.available();
             String executionAwareRejectionReason = executionAwareFound
                     ? ""
                     : summarizeExecutionAwareMissingReason(startSupport, goalSupport, plannerTrace);
-            if (executionAware != null && !executionAware.isEmpty()) {
-                plannerDecision = new TopLevelExecutionDiagnostics.PlannerDecisionSummary(
-                        true,
-                        executionAwareTraceGenerated,
-                        "",
-                        false,
-                        false,
-                        "",
-                        "",
-                        "",
-                        false,
-                        false,
-                        "",
-                        "",
-                        "",
-                        startSupport.supportedSides(),
-                        goalSupport.supportedSides(),
-                        startSupport.sideDecisions(),
-                        goalSupport.sideDecisions()
-                );
-                return new ResolvedPath(
-                        executionAware,
-                        TopLevelExecutionPathSource.EXECUTION_AWARE,
-                        plannerDecision,
-                        plannerTrace,
-                        executionAwarePlanningNanos,
-                        directAStarNanos,
-                        plannerFallbackNanos,
-                        executionAwarePlanner.timingSnapshot()
-                );
-            }
             plannerDecision = new TopLevelExecutionDiagnostics.PlannerDecisionSummary(
                     executionAwareFound,
                     executionAwareTraceGenerated,
@@ -323,6 +326,17 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
                     goalSupport.supportedSides(),
                     startSupport.sideDecisions(),
                     goalSupport.sideDecisions()
+            );
+            return new ResolvedPath(
+                    pathChoice.path(),
+                    pathChoice.source(),
+                    plannerDecision,
+                    plannerTrace,
+                    executionAwarePlanningNanos,
+                    plannerTraceNanos,
+                    directAStarNanos,
+                    plannerFallbackNanos,
+                    primary.timing()
             );
         }
 
@@ -374,6 +388,7 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
                     plannerDecision,
                     plannerTrace,
                     executionAwarePlanningNanos,
+                    plannerTraceNanos,
                     directAStarNanos,
                     plannerFallbackNanos,
                     executionAwarePlanner == null ? ExecutionAwareSurfacePathPlanner.PlannerTimingSnapshot.empty() : executionAwarePlanner.timingSnapshot()
@@ -389,6 +404,7 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
                     plannerDecision,
                     plannerTrace,
                     executionAwarePlanningNanos,
+                    plannerTraceNanos,
                     directAStarNanos,
                     plannerFallbackNanos,
                     executionAwarePlanner == null ? ExecutionAwareSurfacePathPlanner.PlannerTimingSnapshot.empty() : executionAwarePlanner.timingSnapshot()
@@ -437,6 +453,7 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
                 plannerDecision,
                 plannerTrace,
                 executionAwarePlanningNanos,
+                plannerTraceNanos,
                 directAStarNanos,
                 plannerFallbackNanos,
                 executionAwarePlanner == null ? ExecutionAwareSurfacePathPlanner.PlannerTimingSnapshot.empty() : executionAwarePlanner.timingSnapshot()
@@ -447,6 +464,7 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
                 plannerDecision,
                 plannerTrace,
                 executionAwarePlanningNanos,
+                plannerTraceNanos,
                 directAStarNanos,
                 plannerFallbackNanos,
                 executionAwarePlanner == null ? ExecutionAwareSurfacePathPlanner.PlannerTimingSnapshot.empty() : executionAwarePlanner.timingSnapshot()
@@ -458,18 +476,32 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
     }
 
     private boolean shouldTraceScenario(String scenarioName) {
-        return ("case2".equalsIgnoreCase(scenarioName)
-                || "case3".equalsIgnoreCase(scenarioName)
-                || "case4".equalsIgnoreCase(scenarioName)
-                || "case6".equalsIgnoreCase(scenarioName)
-                || "case7".equalsIgnoreCase(scenarioName)
-                || "case17".equalsIgnoreCase(scenarioName)
-                || "case21".equalsIgnoreCase(scenarioName))
-                && ("default".equalsIgnoreCase(bodyProfile) || "large".equalsIgnoreCase(bodyProfile));
+        String configured = System.getProperty(TRACE_CASES_PROPERTY);
+        if (configured == null || configured.isBlank()) {
+            configured = System.getenv(TRACE_CASES_ENV);
+        }
+        if (configured == null || configured.isBlank()) {
+            return false;
+        }
+
+        for (String rawToken : configured.split(",")) {
+            String token = rawToken.trim();
+            if (token.equalsIgnoreCase("all")
+                    || token.equals("*")
+                    || token.equalsIgnoreCase(scenarioName)
+                    || token.equalsIgnoreCase(scenarioName + ":" + bodyProfile)) {
+                return true;
+            }
+        }
+        return false;
     }
 
-    private boolean shouldTraceFailedScenario() {
-        return "default".equalsIgnoreCase(bodyProfile) || "large".equalsIgnoreCase(bodyProfile);
+    private boolean shouldWriteTickTrace(String scenarioName, SurfacePathFollowerResult result) {
+        return implementationId == TopLevelImplementationId.OUR_V2
+                && (!result.success()
+                || result.recoveryCount() > 0
+                || result.replanCount() > 0
+                || shouldTraceScenario(scenarioName));
     }
 
     private String summarizeExecutionAwareMissingReason(ExecutionAwareSurfacePathPlanner.SupportedSideSnapshot startSupport,
@@ -496,7 +528,8 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
     private TopLevelExecutionDiagnostics.PlannerTraceSummary writePlannerTrace(String scenarioName,
                                                                               TopLevelGameTestMaterializer.Placement placement,
                                                                               ExecutionAwareSurfacePathPlanner.PlannerTraceSelection selection,
-                                                                              List<ExecutionAwareSurfacePathPlanner.PlannerTraceSelection> alternatives) {
+                                                                              List<ExecutionAwareSurfacePathPlanner.PlannerTraceSelection> alternatives,
+                                                                              ExecutionAwareSurfacePathPlanner.PlannerTimingSnapshot primaryTiming) {
         LevelSurfaceWorldView world = new LevelSurfaceWorldView(level);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("scenario", scenarioName);
@@ -509,6 +542,8 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
         payload.put("selectedGoalSide", selection.goalSide().getName());
         payload.put("goalTouched", selection.goalTouched());
         payload.put("closestDistanceToGoal", selection.closestDistanceToGoal());
+        payload.put("selectionCount", alternatives.size());
+        payload.put("primaryTiming", primaryTiming);
         payload.put("path", selection.trace().path() == null
                 ? List.of()
                 : selection.trace().path().stream()
@@ -520,13 +555,7 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
                 .map(candidate -> alternativePayload(world, candidate))
                 .toList());
 
-        Path output = Path.of("logs", "planner-trace-" + scenarioName + "-" + bodyProfile + ".json");
-        try {
-            Files.createDirectories(output.getParent());
-            Files.writeString(output, new GsonBuilder().setPrettyPrinting().create().toJson(payload));
-        } catch (IOException exception) {
-            throw new IllegalStateException("failed to write planner trace to " + output, exception);
-        }
+        Path output = writePlannerTracePayload(scenarioName, payload);
         return new TopLevelExecutionDiagnostics.PlannerTraceSummary(
                 true,
                 output.toString(),
@@ -555,6 +584,76 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
                         })
                         .toList()
         );
+    }
+
+    private TopLevelExecutionDiagnostics.PlannerTraceSummary writePlannerNoSelectionTrace(
+            String scenarioName,
+            TopLevelGameTestMaterializer.Placement placement,
+            ExecutionAwareSurfacePathPlanner.SupportedSideSnapshot startSupport,
+            ExecutionAwareSurfacePathPlanner.SupportedSideSnapshot goalSupport,
+            ExecutionAwareSurfacePathPlanner.PlannerTimingSnapshot primaryTiming) {
+        String failureReason;
+        if (startSupport.supportedSides().isEmpty()) {
+            failureReason = "start-supported-sides-empty";
+        } else if (goalSupport.supportedSides().isEmpty()) {
+            failureReason = "goal-supported-sides-empty";
+        } else {
+            failureReason = "trace-returned-no-selections";
+        }
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("scenario", scenarioName);
+        payload.put("bodyProfile", bodyProfile);
+        payload.put("startPos", placement.startPos().toShortString());
+        payload.put("startSide", placement.startSide().getName());
+        payload.put("goalPos", placement.goalPos().toShortString());
+        payload.put("goalSide", placement.goalSide().getName());
+        payload.put("selectionCount", 0);
+        payload.put("failureCategory", "TRACE_NO_SELECTION");
+        payload.put("failureReason", failureReason);
+        payload.put("startSupportedSides", startSupport.supportedSides());
+        payload.put("goalSupportedSides", goalSupport.supportedSides());
+        payload.put("startSideDecisions", startSupport.sideDecisions());
+        payload.put("goalSideDecisions", goalSupport.sideDecisions());
+        payload.put("primaryTiming", primaryTiming);
+
+        Path output = writePlannerTracePayload(scenarioName, payload);
+        TopLevelExecutionDiagnostics.PlannerAttemptSummary noSelection =
+                new TopLevelExecutionDiagnostics.PlannerAttemptSummary(
+                        -1,
+                        "",
+                        false,
+                        "planner trace produced no side-pair selection",
+                        "",
+                        "TRACE_NO_SELECTION",
+                        failureReason,
+                        "",
+                        primaryTiming.searchNanos(),
+                        primaryTiming.candidateRejectNanos(),
+                        primaryTiming.searchNanos() + primaryTiming.candidateRejectNanos()
+                );
+        return new TopLevelExecutionDiagnostics.PlannerTraceSummary(
+                true,
+                output.toString(),
+                "",
+                "",
+                false,
+                -1.0F,
+                0,
+                0,
+                List.of(noSelection)
+        );
+    }
+
+    private Path writePlannerTracePayload(String scenarioName, Map<String, Object> payload) {
+        Path output = Path.of("logs", "planner-trace-" + scenarioName + "-" + bodyProfile + ".json");
+        try {
+            Files.createDirectories(output.getParent());
+            Files.writeString(output, new GsonBuilder().setPrettyPrinting().create().toJson(payload));
+        } catch (IOException exception) {
+            throw new IllegalStateException("failed to write planner trace to " + output, exception);
+        }
+        return output;
     }
 
     private CandidateExecutionSummary analyzeCandidatePath(LevelSurfaceWorldView world, List<SurfacePathNode> candidatePath) {
@@ -606,11 +705,19 @@ final class SurfaceExecutionCaseGameTestAdapter implements TopLevelExecutionAdap
     private record ResolvedPath(List<SurfacePathNode> path,
                                 TopLevelExecutionPathSource source,
                                 TopLevelExecutionDiagnostics.PlannerDecisionSummary plannerDecision,
-                                TopLevelExecutionDiagnostics.PlannerTraceSummary plannerTrace,
-                                long executionAwarePlanningNanos,
-                                long directAStarNanos,
+                                 TopLevelExecutionDiagnostics.PlannerTraceSummary plannerTrace,
+                                 long executionAwarePlanningNanos,
+                                 long plannerTraceNanos,
+                                 long directAStarNanos,
                                 long plannerFallbackNanos,
                                 ExecutionAwareSurfacePathPlanner.PlannerTimingSnapshot plannerTiming) {
+    }
+
+    private record PrimaryPlannerResult(List<SurfacePathNode> path,
+                                        ExecutionAwareSurfacePathPlanner.PlannerTimingSnapshot timing) {
+        private PrimaryPlannerResult {
+            path = path == null ? List.of() : List.copyOf(path);
+        }
     }
 
     private record CandidateExecutionSummary(boolean executable, String message, String failedEdge) {

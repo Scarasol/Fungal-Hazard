@@ -66,6 +66,7 @@ public class SurfacePathFollower {
     private boolean trustedExecutionReadyPath;
     private final Set<ExecutionAwareSurfacePathPlanner.BannedTransition> executionBannedTransitions = new LinkedHashSet<>();
     private final List<String> executionTrace = new ArrayList<>();
+    private final List<SurfacePathFollowerTickTrace> tickTrace = new ArrayList<>();
 
     public SurfacePathFollower() {
         this(new LocalTransitionResolver(), new SurfaceEdgeValidator(), new TargetPointResolver(), SurfacePathFollowerConfig.v1Default());
@@ -100,6 +101,7 @@ public class SurfacePathFollower {
         this.path = List.copyOf(path);
         this.executionBannedTransitions.clear();
         this.executionTrace.clear();
+        this.tickTrace.clear();
         this.status = SurfacePathFollowerStatus.RUNNING;
         this.edgeIndex = 0;
         this.waypointIndex = 0;
@@ -120,6 +122,7 @@ public class SurfacePathFollower {
 
         if (path.isEmpty()) {
             fail("path is empty");
+            captureTick("begin");
             return;
         }
 
@@ -133,6 +136,7 @@ public class SurfacePathFollower {
 
         if (path.size() == 1) {
             succeed();
+            captureTick("begin");
             return;
         }
 
@@ -141,17 +145,30 @@ public class SurfacePathFollower {
             RecoveryCandidate bootstrap = buildGlobalReplanCandidate(failedTransitionHintForEdge(0));
             if (bootstrap == null) {
                 fail("failed to resolve active plan for edge 0");
+                captureTick("begin");
                 return;
             }
             activateRecoveryCandidate(bootstrap);
             recoveryCount++;
             replanCount++;
+            captureTick("begin");
             return;
         }
         this.nextPlan = resolveEdgePlan(1);
+        captureTick("begin");
     }
 
     public void tick() {
+        if (status != SurfacePathFollowerStatus.RUNNING) {
+            return;
+        }
+        tickInternal();
+        captureTick(status == SurfacePathFollowerStatus.SUCCEEDED
+                ? "succeed"
+                : status == SurfacePathFollowerStatus.FAILED ? "fail" : "tick");
+    }
+
+    private void tickInternal() {
         if (status != SurfacePathFollowerStatus.RUNNING) {
             return;
         }
@@ -276,7 +293,8 @@ public class SurfacePathFollower {
                 replanCount,
                 currentPosition,
                 message,
-                List.copyOf(executionTrace)
+                List.copyOf(executionTrace),
+                List.copyOf(tickTrace)
         );
     }
 
@@ -622,6 +640,17 @@ public class SurfacePathFollower {
             return null;
         }
 
+        int anchorIndex = failedTransitionHint == null
+                ? Math.max(0, Math.min(stableEdgeIndex, path.size() - 1))
+                : Math.max(0, Math.min(failedTransitionHint.fromIndex(), path.size() - 1));
+        SurfacePathNode anchorNode = path.get(anchorIndex);
+        SurfacePathNode goalNode = path.get(path.size() - 1);
+        trace("replan-start anchor=" + nodeSignature(anchorNode)
+                + " goal=" + nodeSignature(goalNode)
+                + " failedTransition=" + (failedTransitionHint == null
+                ? "none"
+                : nodeSignature(failedTransitionHint.fromNode()) + "->" + nodeSignature(failedTransitionHint.toNode())));
+
         if (failedTransitionHint != null) {
             trace("replan-ban-transition from=" + nodeSignature(failedTransitionHint.fromNode()) + " to=" + nodeSignature(failedTransitionHint.toNode()));
             executionBannedTransitions.add(new ExecutionAwareSurfacePathPlanner.BannedTransition(
@@ -629,12 +658,6 @@ public class SurfacePathFollower {
                     failedTransitionHint.toNode()
             ));
         }
-
-        int anchorIndex = failedTransitionHint == null
-                ? Math.max(0, Math.min(stableEdgeIndex, path.size() - 1))
-                : Math.max(0, Math.min(failedTransitionHint.fromIndex(), path.size() - 1));
-        SurfacePathNode anchorNode = path.get(anchorIndex);
-        SurfacePathNode goalNode = path.get(path.size() - 1);
 
         List<SurfacePathNode> replanned = findExecutionReadyPath(anchorNode.pos(), goalNode.pos(), failedTransitionHint);
 
@@ -1113,6 +1136,37 @@ public class SurfacePathFollower {
             return;
         }
         executionTrace.add(message);
+    }
+
+    private void captureTick(String phase) {
+        if (!config.captureTickTrace() || tickTrace.size() >= config.maxTicks() + 8) {
+            return;
+        }
+
+        Vec3 target = null;
+        if (activePlan != null && waypointIndex >= 0 && waypointIndex < activePlan.waypoints().size()) {
+            target = activePlan.waypoints().get(waypointIndex).target();
+        }
+        double distanceToTarget = target == null ? -1.0D : currentPosition.distanceTo(target);
+        String transitionKind = activePlan == null ? "" : activePlan.kind().name();
+        String primarySide = attachmentState == null ? "" : attachmentState.primarySide().getName();
+        boolean transitioning = attachmentState != null && attachmentState.transitioning();
+        tickTrace.add(new SurfacePathFollowerTickTrace(
+                tickCount,
+                phase,
+                status.name(),
+                edgeIndex,
+                waypointIndex,
+                currentPosition,
+                target,
+                distanceToTarget,
+                transitionKind,
+                primarySide,
+                transitioning,
+                recoveryCount,
+                replanCount,
+                message
+        ));
     }
 
     private static String nodeSignature(SurfacePathNode node) {

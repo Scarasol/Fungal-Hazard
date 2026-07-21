@@ -1,0 +1,342 @@
+{
+  "version": 1,
+  "name": "case10",
+  "startAnchor": {
+    "x": 1,
+    "y": 1,
+    "z": 8,
+    "side": "DOWN"
+  },
+  "goalAnchor": {
+    "x": 1,
+    "y": 1,
+    "z": 1,
+    "side": "DOWN"
+  },
+  "blocks": [
+    {
+      "x": 0,
+      "y": 0,
+      "z": 0,
+      "blockId": "minecraft:stone",
+      "properties": {}
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 0,
+      "blockId": "minecraft:stone",
+      "properties": {}
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 0,
+      "blockId": "minecraft:stone",
+      "properties": {}
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 1,
+      "blockId": "minecraft:stone",
+      "properties": {}
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 1,
+      "blockId": "minecraft:dropper",
+      "properties": {
+        "triggered": "false",
+        "facing": "up"
+      }
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 1,
+      "blockId": "minecraft:stone",
+      "properties": {}
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 2,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "false",
+        "half": "top",
+        "facing": "west"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 2,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "false",
+        "half": "top",
+        "facing": "north"
+      }
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 2,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "false",
+        "half": "top",
+        "facing": "east"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 3,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "true",
+        "half": "bottom",
+        "facing": "east"
+      }
+    },
+    {
+      "x": 1,
+      "y": 1,
+      "z": 3,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "true",
+        "half": "bottom",
+        "facing": "east"
+      }
+    },
+    {
+      "x": 1,
+      "y": 2,
+      "z": 3,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "true",
+        "half": "bottom",
+        "facing": "east"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 4,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "true",
+        "half": "bottom",
+        "facing": "east"
+      }
+    },
+    {
+      "x": 1,
+      "y": 1,
+      "z": 4,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "true",
+        "half": "bottom",
+        "facing": "east"
+      }
+    },
+    {
+      "x": 1,
+      "y": 2,
+      "z": 4,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "true",
+        "half": "bottom",
+        "facing": "east"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 5,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "true",
+        "half": "bottom",
+        "facing": "east"
+      }
+    },
+    {
+      "x": 1,
+      "y": 1,
+      "z": 5,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "true",
+        "half": "bottom",
+        "facing": "east"
+      }
+    },
+    {
+      "x": 1,
+      "y": 2,
+      "z": 5,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "true",
+        "half": "bottom",
+        "facing": "east"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 6,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "true",
+        "half": "bottom",
+        "facing": "east"
+      }
+    },
+    {
+      "x": 1,
+      "y": 1,
+      "z": 6,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "true",
+        "half": "bottom",
+        "facing": "east"
+      }
+    },
+    {
+      "x": 1,
+      "y": 2,
+      "z": 6,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "true",
+        "half": "bottom",
+        "facing": "east"
+      }
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 7,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "false",
+        "half": "top",
+        "facing": "north"
+      }
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 7,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "false",
+        "half": "top",
+        "facing": "north"
+      }
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 7,
+      "blockId": "minecraft:oak_trapdoor",
+      "properties": {
+        "waterlogged": "false",
+        "powered": "false",
+        "open": "false",
+        "half": "top",
+        "facing": "north"
+      }
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 8,
+      "blockId": "minecraft:stone",
+      "properties": {}
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 8,
+      "blockId": "minecraft:dispenser",
+      "properties": {
+        "triggered": "false",
+        "facing": "up"
+      }
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 8,
+      "blockId": "minecraft:stone",
+      "properties": {}
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 9,
+      "blockId": "minecraft:stone",
+      "properties": {}
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 9,
+      "blockId": "minecraft:stone",
+      "properties": {}
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 9,
+      "blockId": "minecraft:stone",
+      "properties": {}
+    }
+  ]
+}
