@@ -9,6 +9,9 @@ Read [references/project-handoff.md](references/project-handoff.md) only as hist
 
 ## Core Expectations
 
+- Never add fields, config flags, branches, collectors, DTOs, or public API to production code solely for tests or test diagnostics.
+- Test harnesses must drive and observe existing production behavior from the test side. A new production capability requires an independent gameplay need and explicit user approval.
+- Treat every `TEST-ONLY TEMPORARY` marker as removal debt for the current test campaign, never as precedent for further test injection.
 - Treat the red path as our planner.
 - Treat the blue path as the Nyf original pathfinding-core baseline, not an inspired approximation.
 - Use Minecraft and Nyf as architectural references, not as copy-paste sources.
@@ -25,13 +28,14 @@ Read [references/project-handoff.md](references/project-handoff.md) only as hist
 ## Current Architectural Rules
 
 - Planner responsibilities:
-  - node occupancy checks
-  - lightweight collision-based pruning
+  - node occupancy as local AABB configuration-space regions on real `VoxelShape` contact patches
+  - body-AABB collision pruning through Minecraft collision APIs
   - body-aware route choice
-  - cheap local geometric constraints only
-  - planner-owned occupancy anchors that are independent from execution target or handoff anchors
-- Planner should not do heavy edge-by-edge execution simulation during A* unless there is strong evidence that a specific cheap proxy is trustworthy.
-- Planner should not depend on execution-layer target anchors for node occupancy decisions.
+  - explicit corridor-level clearance constraints when a single node cannot express the topology
+- A surface node may contain multiple continuous occupiable regions. Its deterministic anchor is only a stable representative for ordering, diagnostics, and simulation startup; it is not the node's reachability definition.
+- Derive occupiable regions from actual support-face patches, body extents, and obstacle AABBs. Adjacent same-surface nodes connect only when their regions share a collision-free portal at the cell boundary.
+- Execution selects the nearest valid point from those regions when consuming an edge. Do not use fixed offset tables, body-profile branches, or collision projection as an implicit rescue mechanism.
+- Planner must not do edge-by-edge movement validation or consume execution-failed edge blacklists during A*.
 - Planner should model ceiling-underpass as corridor-level routing, not as a dense per-cell `UP` graph with eager exits.
 - Execution responsibilities:
   - resolve local transitions only when the route is actually being consumed
@@ -45,8 +49,10 @@ Read [references/project-handoff.md](references/project-handoff.md) only as hist
 ## Collision Guidance
 
 - Avoid using anchor-to-anchor straight-line interpolation as if it were the real local motion model.
-- For planner-side collision pruning, prefer lightweight occupancy and cheap movement checks that are geometrically honest.
+- For planner-side collision pruning, use geometrically honest node/body occupancy checks.
+- Planner-side collision pruning is limited to node/body occupancy and explicit corridor clearance; movement sweeps belong to execution.
 - For runtime movement and debugging, prefer Minecraft-native collision semantics when possible, rather than hand-written proxy geometry that can drift from actual block collision behavior.
+- Use `CollisionGetter.noCollision(...)` as final occupancy truth and `Entity.collideBoundingBox(...)` for an actual requested movement delta. `VoxelShape.toAabbs()` is appropriate for deriving contact patches and local configuration-space boundaries, but not as a replacement for the final Minecraft collision query.
 - Corner handoff geometry matters:
   - even with AABB, corner transitions are not just single-axis width/height checks
   - center motion through a handoff must respect the actual turn progress around the corner
@@ -90,9 +96,12 @@ When changing planner collision, execution collision, or sided traversal logic, 
 ### Current project files to compare against
 
 - [ExecutionAwareSurfacePathPlanner.java](D:/Workspace/Fungal-Hazard/src/main/java/com/scarasol/fungalhazard/entity/ai/surface/execution/ExecutionAwareSurfacePathPlanner.java)
+- [SurfaceAStarSearch.java](D:/Workspace/Fungal-Hazard/src/main/java/com/scarasol/fungalhazard/entity/ai/surface/SurfaceAStarSearch.java)
+- [SurfaceNodeEvaluator.java](D:/Workspace/Fungal-Hazard/src/main/java/com/scarasol/fungalhazard/entity/ai/surface/execution/SurfaceNodeEvaluator.java)
+- [SurfacePlannerDiagnostics.java](D:/Workspace/Fungal-Hazard/src/main/java/com/scarasol/fungalhazard/entity/ai/surface/execution/SurfacePlannerDiagnostics.java)
 - [SurfacePathFollower.java](D:/Workspace/Fungal-Hazard/src/main/java/com/scarasol/fungalhazard/entity/ai/surface/execution/SurfacePathFollower.java)
 - [LocalTransitionResolver.java](D:/Workspace/Fungal-Hazard/src/main/java/com/scarasol/fungalhazard/entity/ai/surface/execution/LocalTransitionResolver.java)
-- [SurfaceEdgeValidator.java](D:/Workspace/Fungal-Hazard/src/main/java/com/scarasol/fungalhazard/entity/ai/surface/execution/SurfaceEdgeValidator.java)
+- [SurfaceShapeGeometry.java](D:/Workspace/Fungal-Hazard/src/main/java/com/scarasol/fungalhazard/entity/ai/surface/SurfaceShapeGeometry.java)
 - [SurfaceWorldView.java](D:/Workspace/Fungal-Hazard/src/main/java/com/scarasol/fungalhazard/entity/ai/surface/SurfaceWorldView.java)
 - [LevelSurfaceWorldView.java](D:/Workspace/Fungal-Hazard/src/main/java/com/scarasol/fungalhazard/entity/ai/surface/LevelSurfaceWorldView.java)
 
@@ -102,16 +111,17 @@ When changing planner collision, execution collision, or sided traversal logic, 
   - cheap node occupancy checks
   - cheap neighbor generation
   - limited collision pruning
-- Planner occupancy must use planner-owned geometry, not execution target-point solving.
+- Planner occupancy represents each contact face as connected body-center configuration-space regions. `SurfacePathNode.region` identifies the selected region; it is not a sampled center point.
+- Planner corridors are portals formed by the geometric intersection of two free regions. A portal is allowed in planning because it proves topology and occupancy, but it must not simulate an entity sweep.
 - Ceiling-underpass should be treated as a corridor or macro-edge problem wherever practical, rather than expanding every underside cell as an equal planner state.
 - Planner should not use fake pivot-based local motion proxies to simulate cross-surface handoffs inside A*.
 - Execution should behave more like a dedicated locomotion layer:
-  - reconstruct the local handoff
-  - validate movement progressively
-  - recover or replan only after real runtime failure
-- If collision modeling is needed:
-  - planner may use cheap same-surface movement checks
-  - cross-surface handoffs belong to execution
+  - reconstruct the local handoff through the planner portal
+  - clip each requested tick with `SurfaceWorldView.clipMovement`, whose level implementation calls `Entity.collideBoundingBox(...)`
+  - fail a static route instead of hiding it with recovery
+  - replan only after explicit world-change invalidation
+- Whole-edge sampling and whole-plan validation are forbidden. Planner collision work stops at body-center regions and portals; execution collision work is incremental.
+- Keep the core class set compact: `SurfaceNodeEvaluator` owns node and neighbor semantics, `SurfaceAStarSearch` owns generic A*, `ExecutionAwareSurfacePathPlanner` owns orchestration, and `LocalTransitionResolver` owns local execution primitives. Do not recreate one resolver or geometry helper class per transition shape.
 
 ## Workflow
 
@@ -183,4 +193,4 @@ In game:
 - The intended direction is:
   - planner decides where to chase
   - execution decides how to physically traverse the next local step
-  - if traversal fails, execution recovers or replans from actual runtime state
+  - if traversal fails after a runtime world change, execution recovers locally or requests a fresh plan from actual runtime state

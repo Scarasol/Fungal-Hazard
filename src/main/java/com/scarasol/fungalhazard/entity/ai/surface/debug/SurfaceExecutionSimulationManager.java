@@ -5,13 +5,12 @@ import com.scarasol.fungalhazard.entity.ai.surface.SurfaceAStarPathFinder;
 import com.scarasol.fungalhazard.entity.ai.surface.SurfacePathNode;
 import com.scarasol.fungalhazard.entity.ai.surface.SurfacePathPlanner;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.ExecutionAwareSurfacePathPlanner;
-import com.scarasol.fungalhazard.entity.ai.surface.execution.LocalTransitionResolver;
-import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfaceEdgeValidator;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfacePathFollower;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfacePathFollowerConfig;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfacePathFollowerResult;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfacePathFollowerSnapshot;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfacePathFollowerStatus;
+import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfacePlannerDiagnostics;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfaceTraversalBody;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -60,9 +59,7 @@ public final class SurfaceExecutionSimulationManager {
 
         ExecutionAwareSurfacePathPlanner executionAwarePlanner = new ExecutionAwareSurfacePathPlanner(
                 world,
-                body,
-                new LocalTransitionResolver(),
-                new SurfaceEdgeValidator()
+                body
         );
         List<SurfacePathNode> plannedNodes = executionAwarePlanner.findBetweenAnchors(resolvedStart, resolvedGoal);
         if (plannedNodes == null || plannedNodes.isEmpty()) {
@@ -73,14 +70,15 @@ public final class SurfaceExecutionSimulationManager {
                     resolvedGoal
             );
             plannedNodes = planned != null
-                    && (body.width() <= 2.0D || executionAwarePlanner.acceptsCandidatePath(planned.nodes()))
+                    && executionAwarePlanner.acceptsCandidatePath(planned.nodes())
                     ? planned.nodes()
                     : null;
         }
 
         if (plannedNodes == null || plannedNodes.isEmpty()) {
-            ExecutionAwareSurfacePathPlanner.PlannerTraceSelection traceSelection =
-                    executionAwarePlanner.traceBestBetweenAnchors(resolvedStart, resolvedGoal);
+            SurfacePlannerDiagnostics.PlannerTraceSelection traceSelection =
+                    new SurfacePlannerDiagnostics(executionAwarePlanner)
+                            .traceBestBetweenAnchors(resolvedStart, resolvedGoal);
             if (traceSelection != null && !traceSelection.trace().expansions().isEmpty()) {
                 SurfacePlannerTracePreviewManager.addPreview(level, requesterId, traceSelection, body, TRACE_PREVIEW_DURATION_TICKS);
                 return StartResult.failure(

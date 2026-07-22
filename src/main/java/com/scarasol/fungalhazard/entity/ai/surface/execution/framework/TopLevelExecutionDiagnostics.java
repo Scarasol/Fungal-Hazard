@@ -19,7 +19,6 @@ public record TopLevelExecutionDiagnostics(
         PlannerDecisionSummary plannerDecision,
         PlannerTraceSummary plannerTrace,
         TimingSummary timing,
-        List<String> executionTrace,
         String executionTickTracePath
 ) {
 
@@ -41,7 +40,6 @@ public record TopLevelExecutionDiagnostics(
                 PlannerDecisionSummary.empty(),
                 PlannerTraceSummary.empty(),
                 TimingSummary.empty(),
-                List.of(),
                 ""
         );
     }
@@ -64,30 +62,6 @@ public record TopLevelExecutionDiagnostics(
                 plannerDecision,
                 plannerTrace,
                 timing,
-                executionTrace,
-                executionTickTracePath
-        );
-    }
-
-    public TopLevelExecutionDiagnostics withExecutionTrace(List<String> executionTrace) {
-        return new TopLevelExecutionDiagnostics(
-                pathSource,
-                resolvedPathSignature,
-                resolvedPathNodeCount,
-                resolvedPathExecutable,
-                resolvedPathExecutionMessage,
-                resolvedPathFailedEdgeIndex,
-                resolvedPathFailedEdge,
-                referencePathAvailable,
-                referencePathSignature,
-                referencePathNodeCount,
-                referencePathExecutable,
-                referencePathExecutionMessage,
-                resolvedPathMatchesReference,
-                plannerDecision,
-                plannerTrace,
-                timing,
-                List.copyOf(executionTrace),
                 executionTickTracePath
         );
     }
@@ -110,7 +84,6 @@ public record TopLevelExecutionDiagnostics(
                 plannerDecision,
                 plannerTrace,
                 timing,
-                executionTrace,
                 executionTickTracePath == null ? "" : executionTickTracePath
         );
     }
@@ -179,11 +152,9 @@ public record TopLevelExecutionDiagnostics(
             boolean candidateExecutable,
             String candidateExecutionMessage,
             String candidateFailedEdge,
-            String failureCategory,
             String failureReason,
             String failureNodesSignature,
             long searchNanos,
-            long candidateRejectNanos,
             long totalNanos
     ) {
     }
@@ -198,14 +169,11 @@ public record TopLevelExecutionDiagnostics(
             long directAStarNanos,
             long plannerFallbackNanos,
             long plannerSearchNanos,
-            long plannerCandidateRejectNanos,
-            long plannerOccupancyNanos,
-            long plannerOccupancyChecks,
-            long plannerTransitionNanos,
-            long plannerTransitionChecks
+            long plannerNodeEvaluationNanos,
+            long plannerNodeEvaluationChecks
     ) {
         public static TimingSummary empty() {
-            return new TimingSummary(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L);
+            return new TimingSummary(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L);
         }
     }
 }

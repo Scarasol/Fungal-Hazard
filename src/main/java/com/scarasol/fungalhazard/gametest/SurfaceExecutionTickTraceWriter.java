@@ -2,7 +2,7 @@ package com.scarasol.fungalhazard.gametest;
 
 import com.google.gson.GsonBuilder;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfacePathFollowerResult;
-import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfacePathFollowerTickTrace;
+import com.scarasol.fungalhazard.entity.ai.surface.SurfacePathNode;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelExecutionPathSource;
 import net.minecraft.world.phys.Vec3;
 
@@ -24,29 +24,25 @@ final class SurfaceExecutionTickTraceWriter {
                       String bodyProfile,
                       String scenarioName,
                       TopLevelExecutionPathSource pathSource,
-                      SurfacePathFollowerResult result) {
-        Path output = root
-                .resolve("surface-execution-tick-traces")
-                .resolve(sanitize(implementation))
-                .resolve(sanitize(bodyProfile))
-                .resolve(sanitize(scenarioName) + ".json");
+                      List<SurfacePathNode> path,
+                      SurfacePathFollowerResult result,
+                      List<SurfaceExecutionTickTrace> ticks) {
+        Path output = outputPath(root, implementation, bodyProfile, scenarioName);
 
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("schemaVersion", 1);
+        payload.put("schemaVersion", 2);
         payload.put("implementation", implementation);
         payload.put("bodyProfile", bodyProfile);
         payload.put("scenario", scenarioName);
         payload.put("pathSource", pathSource.name());
+        payload.put("path", path.stream().map(SurfaceExecutionTickTraceWriter::nodeSignature).toList());
         payload.put("success", result.success());
         payload.put("message", result.message());
         payload.put("tickCount", result.tickCount());
         payload.put("recoveryCount", result.recoveryCount());
         payload.put("replanCount", result.replanCount());
-        payload.put("recoveryAttemptCount", result.recoveryAttemptCount());
-        payload.put("replanAttemptCount", result.replanAttemptCount());
         payload.put("finalPosition", positionPayload(result.finalPosition()));
-        payload.put("events", result.executionTrace());
-        payload.put("ticks", result.tickTrace().stream()
+        payload.put("ticks", ticks.stream()
                 .map(SurfaceExecutionTickTraceWriter::tickPayload)
                 .toList());
 
@@ -63,7 +59,30 @@ final class SurfaceExecutionTickTraceWriter {
         }
     }
 
-    private static Map<String, Object> tickPayload(SurfacePathFollowerTickTrace tick) {
+    static void deleteIfExists(Path root,
+                               String implementation,
+                               String bodyProfile,
+                               String scenarioName) {
+        Path output = outputPath(root, implementation, bodyProfile, scenarioName);
+        try {
+            Files.deleteIfExists(output);
+        } catch (IOException exception) {
+            throw new IllegalStateException("failed to delete stale execution tick trace " + output, exception);
+        }
+    }
+
+    private static Path outputPath(Path root,
+                                   String implementation,
+                                   String bodyProfile,
+                                   String scenarioName) {
+        return root
+                .resolve("surface-execution-tick-traces")
+                .resolve(sanitize(implementation))
+                .resolve(sanitize(bodyProfile))
+                .resolve(sanitize(scenarioName) + ".json");
+    }
+
+    private static Map<String, Object> tickPayload(SurfaceExecutionTickTrace tick) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("tick", tick.tick());
         payload.put("phase", tick.phase());
@@ -71,15 +90,21 @@ final class SurfaceExecutionTickTraceWriter {
         payload.put("edgeIndex", tick.edgeIndex());
         payload.put("waypointIndex", tick.waypointIndex());
         payload.put("position", positionPayload(tick.position()));
-        payload.put("target", tick.target() == null ? null : positionPayload(tick.target()));
-        payload.put("distanceToTarget", tick.distanceToTarget());
         payload.put("transitionKind", tick.transitionKind());
         payload.put("primarySide", tick.primarySide());
         payload.put("transitioning", tick.transitioning());
         payload.put("recoveryCount", tick.recoveryCount());
         payload.put("replanCount", tick.replanCount());
         payload.put("message", tick.message());
+        if (!tick.diagnostics().isEmpty()) {
+            payload.put("diagnostics", tick.diagnostics());
+        }
         return payload;
+    }
+
+    private static String nodeSignature(SurfacePathNode node) {
+        return "(" + node.pos().getX() + "," + node.pos().getY() + "," + node.pos().getZ() + "):"
+                + node.side().getName() + "#" + node.region();
     }
 
     private static List<Double> positionPayload(Vec3 position) {

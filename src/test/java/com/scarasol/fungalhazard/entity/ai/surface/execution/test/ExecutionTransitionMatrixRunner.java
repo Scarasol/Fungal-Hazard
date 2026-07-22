@@ -2,7 +2,8 @@ package com.scarasol.fungalhazard.entity.ai.surface.execution.test;
 
 import com.scarasol.fungalhazard.entity.ai.surface.execution.LocalTransitionPlan;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.LocalTransitionResolver;
-import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfaceEdgeValidator;
+import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfacePathFollower;
+import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfacePathFollowerResult;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -14,7 +15,6 @@ public final class ExecutionTransitionMatrixRunner {
     }
 
     public static ExecutionTransitionMatrixReport run(LocalTransitionResolver resolver,
-                                                      SurfaceEdgeValidator validator,
                                                       List<ExecutionTransitionScenario> scenarios) {
         int successful = 0;
         Map<ExecutionScenarioFamily, int[]> familyCounters = new EnumMap<>(ExecutionScenarioFamily.class);
@@ -25,10 +25,12 @@ public final class ExecutionTransitionMatrixRunner {
             counters[0]++;
 
             LocalTransitionPlan plan = resolver.resolve(scenario.world(), scenario.body(), scenario.fromNode(), scenario.toNode());
-            SurfaceEdgeValidator.ValidationResult result = plan == null
-                    ? new SurfaceEdgeValidator.ValidationResult(false, -1, null, "missing local transition plan")
-                    : validator.validate(scenario.world(), scenario.body(), plan);
-            boolean actualFeasible = plan != null && result.valid();
+            SurfacePathFollowerResult execution = plan == null ? null : new SurfacePathFollower().follow(
+                    scenario.world(),
+                    scenario.body(),
+                    List.of(scenario.fromNode(), scenario.toNode())
+            );
+            boolean actualFeasible = execution != null && execution.success();
             if (actualFeasible == scenario.expectedFeasible()) {
                 successful++;
                 counters[1]++;
@@ -44,8 +46,8 @@ public final class ExecutionTransitionMatrixRunner {
                     plan == null ? null : plan.kind().name(),
                     plan == null ? 0 : plan.waypoints().size(),
                     plan == null ? "" : planTrace(plan),
-                    result.failureKind() == null ? null : result.failureKind().name(),
-                    result.message()
+                    execution == null || execution.success() ? null : "EXECUTION_FAILED",
+                    plan == null ? "missing local transition plan" : execution.message()
             ));
         }
 

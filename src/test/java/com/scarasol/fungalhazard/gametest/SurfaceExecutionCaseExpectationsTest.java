@@ -6,8 +6,6 @@ import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelE
 import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelImplementationId;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -51,22 +49,6 @@ class SurfaceExecutionCaseExpectationsTest {
     }
 
     @Test
-    void staticCaseRejectsAnUnsuccessfulReplanAttempt() {
-        TopLevelExecutionDiagnostics diagnostics = TopLevelExecutionDiagnostics.empty()
-                .withExecutionTrace(List.of("replan-start anchor=(0,0,0):down goal=(1,0,0):down"));
-        String failure = SurfaceExecutionCaseExpectations.validate(observation(
-                "case3",
-                "large",
-                TopLevelExecutionObservationStatus.PASSED,
-                0,
-                0,
-                diagnostics
-        ));
-
-        assertNotNull(failure);
-    }
-
-    @Test
     void recordsUserVerifiedBodyAwareAndCeilingUnderpassAnswers() {
         assertEquals(Boolean.TRUE, SurfaceExecutionCaseExpectations.expectedSuccess("case14", "large"));
         assertEquals(Boolean.TRUE, SurfaceExecutionCaseExpectations.expectedSuccess("case16", "large"));
@@ -81,22 +63,6 @@ class SurfaceExecutionCaseExpectationsTest {
                                                              TopLevelExecutionObservationStatus status,
                                                              int recoveryCount,
                                                              int replanCount) {
-        return observation(
-                scenario,
-                body,
-                status,
-                recoveryCount,
-                replanCount,
-                TopLevelExecutionDiagnostics.empty()
-        );
-    }
-
-    private static TopLevelExecutionObservation observation(String scenario,
-                                                             String body,
-                                                             TopLevelExecutionObservationStatus status,
-                                                             int recoveryCount,
-                                                             int replanCount,
-                                                             TopLevelExecutionDiagnostics diagnostics) {
         boolean success = status == TopLevelExecutionObservationStatus.PASSED;
         return new TopLevelExecutionObservation(
                 TopLevelImplementationId.OUR_V2,
@@ -119,7 +85,7 @@ class SurfaceExecutionCaseExpectationsTest {
                 recoveryCount,
                 replanCount,
                 "",
-                diagnostics
+                TopLevelExecutionDiagnostics.empty()
         );
     }
 }

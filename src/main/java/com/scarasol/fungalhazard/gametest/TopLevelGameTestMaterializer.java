@@ -103,7 +103,8 @@ final class TopLevelGameTestMaterializer {
         for (com.scarasol.fungalhazard.entity.ai.surface.SurfacePathNode node : path) {
             translated.add(new com.scarasol.fungalhazard.entity.ai.surface.SurfacePathNode(
                     translate(node.pos(), min, origin),
-                    node.side()
+                    node.side(),
+                    node.region()
             ));
         }
         return java.util.List.copyOf(translated);

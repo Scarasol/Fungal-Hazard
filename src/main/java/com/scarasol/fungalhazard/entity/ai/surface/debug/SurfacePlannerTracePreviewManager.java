@@ -3,10 +3,10 @@ package com.scarasol.fungalhazard.entity.ai.surface.debug;
 import com.scarasol.fungalhazard.entity.ai.surface.LevelSurfaceWorldView;
 import com.scarasol.fungalhazard.entity.ai.surface.SurfaceShapeGeometry;
 import com.scarasol.fungalhazard.entity.ai.surface.SurfacePathNode;
-import com.scarasol.fungalhazard.entity.ai.surface.execution.ExecutionAwareSurfacePathPlanner;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.LocalTransitionPlan;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.LocalTransitionResolver;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.LocalWaypoint;
+import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfacePlannerDiagnostics;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfaceTraversalBody;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -42,13 +42,6 @@ public final class SurfacePlannerTracePreviewManager {
             new Vector3f(1.0f, 0.68f, 0.18f)
     };
 
-    private static final Vector3f EDGE_COLLISION_COLOR = new Vector3f(1.0f, 0.45f, 0.0f);
-    private static final Vector3f LOW_CLEARANCE_COLOR = new Vector3f(1.0f, 0.0f, 0.85f);
-    private static final Vector3f NARROW_DETOUR_COLOR = new Vector3f(0.45f, 0.0f, 1.0f);
-    private static final Vector3f CAPPED_EXIT_COLOR = new Vector3f(1.0f, 0.08f, 0.08f);
-    private static final Vector3f FALSE_CORRIDOR_COLOR = new Vector3f(0.0f, 1.0f, 1.0f);
-    private static final Vector3f SEARCH_EXHAUSTED_COLOR = new Vector3f(1.0f, 1.0f, 1.0f);
-
     private static final CopyOnWriteArrayList<ActivePreview> ACTIVE_PREVIEWS = new CopyOnWriteArrayList<>();
 
     private SurfacePlannerTracePreviewManager() {
@@ -56,13 +49,13 @@ public final class SurfacePlannerTracePreviewManager {
 
     public static void addPreview(ServerLevel level,
                                   @Nullable UUID requesterId,
-                                  ExecutionAwareSurfacePathPlanner.PlannerTraceSelection traceSelection,
+                                  SurfacePlannerDiagnostics.PlannerTraceSelection traceSelection,
                                   SurfaceTraversalBody body,
                                   int durationTicks) {
         LevelSurfaceWorldView world = new LevelSurfaceWorldView(level);
         LocalTransitionResolver transitionResolver = new LocalTransitionResolver();
         List<AttemptPath> attempts = new ArrayList<>();
-        for (ExecutionAwareSurfacePathPlanner.TraceAttempt attempt : traceSelection.trace().attempts()) {
+        for (SurfacePlannerDiagnostics.TraceAttempt attempt : traceSelection.trace().attempts()) {
             if (attempt.candidatePath() == null || attempt.candidatePath().isEmpty()) {
                 continue;
             }
@@ -73,8 +66,6 @@ public final class SurfacePlannerTracePreviewManager {
             attempts.add(new AttemptPath(
                     attempt.attempt(),
                     trajectory.isEmpty() ? fallbackTrajectory(attempt.candidatePath()) : trajectory,
-                    attempt.failureCategory(),
-                    attempt.failureNodes(),
                     colorForAttempt(attempt.attempt())
             ));
         }
@@ -117,10 +108,6 @@ public final class SurfacePlannerTracePreviewManager {
         LevelSurfaceWorldView world = new LevelSurfaceWorldView(level);
         for (AttemptPath attempt : preview.attempts()) {
             renderPath(level, preview.requesterId(), attempt.path(), attempt.color());
-            Vector3f failureColor = colorForFailure(attempt.failureCategory());
-            for (SurfacePathNode node : attempt.failureNodes()) {
-                spawn(level, preview.requesterId(), failureColor, 2.1f, toRenderPoint(world, node));
-            }
         }
 
         spawn(level, preview.requesterId(), START_COLOR, 1.4f, toRenderPoint(world, preview.startNode()));
@@ -160,7 +147,7 @@ public final class SurfacePlannerTracePreviewManager {
             }
             addProjectedPoint(world, points, plan.startPoint(), EnumSet.of(from.side()));
             for (LocalWaypoint waypoint : plan.waypoints()) {
-                addProjectedPoint(world, points, waypoint.target(), waypoint.allowedSides());
+                addProjectedPoint(world, points, waypoint.target(), waypoint.arrivalSides());
             }
         }
 
@@ -315,20 +302,6 @@ public final class SurfacePlannerTracePreviewManager {
         return ATTEMPT_COLORS[Math.floorMod(attempt, ATTEMPT_COLORS.length)];
     }
 
-    private static Vector3f colorForFailure(@Nullable ExecutionAwareSurfacePathPlanner.CandidateFailureCategory category) {
-        if (category == null) {
-            return SEARCH_EXHAUSTED_COLOR;
-        }
-        return switch (category) {
-            case EDGE_COLLISION -> EDGE_COLLISION_COLOR;
-            case LOW_CLEARANCE -> LOW_CLEARANCE_COLOR;
-            case NARROW_DETOUR -> NARROW_DETOUR_COLOR;
-            case CAPPED_EXIT -> CAPPED_EXIT_COLOR;
-            case FALSE_CORRIDOR -> FALSE_CORRIDOR_COLOR;
-            case SEARCH_EXHAUSTED -> SEARCH_EXHAUSTED_COLOR;
-        };
-    }
-
     private record ActivePreview(ResourceKey<Level> dimension,
                                  @Nullable UUID requesterId,
                                  SurfacePathNode startNode,
@@ -339,8 +312,6 @@ public final class SurfacePlannerTracePreviewManager {
 
     private record AttemptPath(int attempt,
                                List<Vec3> path,
-                               @Nullable ExecutionAwareSurfacePathPlanner.CandidateFailureCategory failureCategory,
-                               List<SurfacePathNode> failureNodes,
                                Vector3f color) {
     }
 

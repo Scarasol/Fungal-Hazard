@@ -1,7 +1,6 @@
 package com.scarasol.fungalhazard.entity.ai.surface;
 
 import com.scarasol.fungalhazard.entity.ai.surface.execution.LocalTransitionResolver;
-import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfaceEdgeValidator;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.test.ExecutionBodyProfiles;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.test.ExecutionTransitionScenario;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.test.ExecutionTransitionScenarioFactory;
@@ -19,7 +18,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SurfaceExecutionTransitionOracleTest {
 
     private static final LocalTransitionResolver RESOLVER = new LocalTransitionResolver();
-    private static final SurfaceEdgeValidator VALIDATOR = new SurfaceEdgeValidator();
 
     @Test
     void transitionMatrixMatchesExpectedFeasibilityAcrossBodySizes() {
@@ -30,7 +28,7 @@ class SurfaceExecutionTransitionOracleTest {
 
     private void assertTransitionMatrix(String bodyName, com.scarasol.fungalhazard.entity.ai.surface.execution.SurfaceTraversalBody body) {
         List<ExecutionTransitionScenario> scenarios = ExecutionTransitionScenarioFactory.createAll(body);
-        ExecutionTransitionMatrixReport report = ExecutionTransitionMatrixRunner.run(RESOLVER, VALIDATOR, scenarios);
+        ExecutionTransitionMatrixReport report = ExecutionTransitionMatrixRunner.run(RESOLVER, scenarios);
         Path artifactPath = ExecutionTestArtifactWriter.writeTransitionMatrixReport(report, "transition-matrix-" + bodyName);
 
         assertEquals(scenarios.size(), report.successfulScenarios(),

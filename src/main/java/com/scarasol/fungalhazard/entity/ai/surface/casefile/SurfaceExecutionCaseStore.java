@@ -18,9 +18,6 @@ import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraftforge.fml.loading.FMLPaths;
 
 import java.io.IOException;
-import java.io.BufferedReader;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -38,8 +35,6 @@ public final class SurfaceExecutionCaseStore {
     private static final int CURRENT_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final String FILE_EXTENSION = ".json";
-    private static final String BUNDLED_ROOT = "data/fungal_hazard/surface_execution_cases/";
-    private static final String BUNDLED_INDEX = BUNDLED_ROOT + "index.txt";
     private static final int UPDATE_FLAGS = Block.UPDATE_ALL;
 
     private SurfaceExecutionCaseStore() {
@@ -124,56 +119,6 @@ public final class SurfaceExecutionCaseStore {
 
     public static List<LoadedCase> loadAll() {
         return loadMatching(path -> true);
-    }
-
-    public static List<LoadedCase> loadBundled() {
-        ClassLoader classLoader = SurfaceExecutionCaseStore.class.getClassLoader();
-        try {
-            List<LoadedCase> loaded = new ArrayList<>();
-            for (String caseName : bundledCaseNames()) {
-                String fileName = caseName + FILE_EXTENSION;
-                String resourceName = BUNDLED_ROOT + fileName;
-                InputStream caseStream = classLoader.getResourceAsStream(resourceName);
-                try (Reader reader = new InputStreamReader(caseStream, StandardCharsets.UTF_8)) {
-                    loaded.add(parse(reader, Path.of("bundled", fileName)));
-                }
-            }
-            return List.copyOf(loaded);
-        } catch (IOException exception) {
-            throw new IllegalStateException("failed to load bundled surface cases", exception);
-        }
-    }
-
-    public static List<String> bundledCaseNames() {
-        ClassLoader classLoader = SurfaceExecutionCaseStore.class.getClassLoader();
-        InputStream indexStream = classLoader.getResourceAsStream(BUNDLED_INDEX);
-        if (indexStream == null) {
-            throw new IllegalStateException("missing bundled surface case index: " + BUNDLED_INDEX);
-        }
-
-        try (BufferedReader index = new BufferedReader(new InputStreamReader(indexStream, StandardCharsets.UTF_8))) {
-            List<String> names = new ArrayList<>();
-            for (String line : index.lines().toList()) {
-                String fileName = line.trim();
-                if (fileName.isEmpty() || fileName.startsWith("#")) {
-                    continue;
-                }
-                if (!fileName.endsWith(FILE_EXTENSION)) {
-                    throw new IllegalStateException("invalid bundled surface case entry: " + fileName);
-                }
-                String resourceName = BUNDLED_ROOT + fileName;
-                if (classLoader.getResource(resourceName) == null) {
-                    throw new IllegalStateException("missing bundled surface case: " + resourceName);
-                }
-                names.add(fileName.substring(0, fileName.length() - FILE_EXTENSION.length()));
-            }
-            if (names.isEmpty()) {
-                throw new IllegalStateException("bundled surface case index is empty: " + BUNDLED_INDEX);
-            }
-            return List.copyOf(names);
-        } catch (IOException exception) {
-            throw new IllegalStateException("failed to read bundled surface case index", exception);
-        }
     }
 
     public static List<LoadedCase> loadMatching(Predicate<Path> filter) {

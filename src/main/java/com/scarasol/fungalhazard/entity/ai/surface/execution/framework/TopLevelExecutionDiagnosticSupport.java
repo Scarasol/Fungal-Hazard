@@ -36,7 +36,6 @@ public final class TopLevelExecutionDiagnosticSupport {
                                                            List<SurfacePathNode> referencePath,
                                                            TopLevelExecutionDiagnostics.PlannerDecisionSummary plannerDecision,
                                                            TopLevelExecutionDiagnostics.PlannerTraceSummary plannerTrace) {
-        SurfacePathExecutionAnalyzer analyzer = new SurfacePathExecutionAnalyzer();
         PathProbe resolvedProbe = probe(world, body, resolvedPath, pathSource);
         PathProbe referenceProbe = probe(world, body, referencePath, TopLevelExecutionPathSource.EXPLICIT);
 
@@ -57,7 +56,6 @@ public final class TopLevelExecutionDiagnosticSupport {
                 plannerDecision,
                 plannerTrace,
                 TopLevelExecutionDiagnostics.TimingSummary.empty(),
-                List.of(),
                 ""
         );
     }

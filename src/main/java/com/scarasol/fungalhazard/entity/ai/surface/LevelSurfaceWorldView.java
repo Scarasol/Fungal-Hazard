@@ -1,8 +1,8 @@
 package com.scarasol.fungalhazard.entity.ai.surface;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.block.state.BlockState;
@@ -33,50 +33,28 @@ public class LevelSurfaceWorldView implements SurfaceWorldView {
     }
 
     @Override
+    public List<AABB> collisionBoxes(AABB bounds) {
+        List<AABB> boxes = new ArrayList<>();
+        for (VoxelShape shape : level.getBlockCollisions(null, bounds)) {
+            boxes.addAll(shape.toAabbs());
+        }
+        return List.copyOf(boxes);
+    }
+
+    @Override
+    public Vec3 clipMovement(AABB box, Vec3 delta) {
+        return Entity.collideBoundingBox(null, delta, box, level, List.of());
+    }
+
+    @Override
     public boolean canMove(AABB box, Vec3 delta) {
         if (delta.lengthSqr() <= 1.0E-12D) {
-            return !level.noCollision(box);
+            return level.noCollision(box);
         }
-
-        List<VoxelShape> shapes = new ArrayList<>();
-        for (VoxelShape shape : level.getBlockCollisions(null, box.expandTowards(delta).inflate(1.0E-7D))) {
-            shapes.add(shape);
-        }
-        if (shapes.isEmpty()) {
-            return true;
-        }
-
-        double dx = delta.x;
-        double dy = delta.y;
-        double dz = delta.z;
-
-        if (Math.abs(dy) > 1.0E-9D) {
-            dy = Shapes.collide(Direction.Axis.Y, box, shapes, dy);
-            box = box.move(0.0D, dy, 0.0D);
-        }
-
-        boolean xFirst = Math.abs(dx) >= Math.abs(dz);
-        if (xFirst) {
-            if (Math.abs(dx) > 1.0E-9D) {
-                dx = Shapes.collide(Direction.Axis.X, box, shapes, dx);
-                box = box.move(dx, 0.0D, 0.0D);
-            }
-            if (Math.abs(dz) > 1.0E-9D) {
-                dz = Shapes.collide(Direction.Axis.Z, box, shapes, dz);
-            }
-        } else {
-            if (Math.abs(dz) > 1.0E-9D) {
-                dz = Shapes.collide(Direction.Axis.Z, box, shapes, dz);
-                box = box.move(0.0D, 0.0D, dz);
-            }
-            if (Math.abs(dx) > 1.0E-9D) {
-                dx = Shapes.collide(Direction.Axis.X, box, shapes, dx);
-            }
-        }
-
-        return approximatelyEqual(dx, delta.x)
-                && approximatelyEqual(dy, delta.y)
-                && approximatelyEqual(dz, delta.z);
+        Vec3 allowed = clipMovement(box, delta);
+        return approximatelyEqual(allowed.x, delta.x)
+                && approximatelyEqual(allowed.y, delta.y)
+                && approximatelyEqual(allowed.z, delta.z);
     }
 
     private static boolean approximatelyEqual(double actual, double expected) {

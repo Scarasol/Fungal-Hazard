@@ -1,3 +1,4 @@
+# Canonical GameTest fixture index.
 case1.json
 case2.json
 case3.json

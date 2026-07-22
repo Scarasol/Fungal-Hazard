@@ -16,6 +16,25 @@ base {
 // Mojang ships Java 17 to end users in 1.18+, so your mod should target Java 17.
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 
+// GameTest sources stay out of the release artifact while remaining available to the dedicated run.
+sourceSets {
+    main {
+        java.exclude 'com/scarasol/fungalhazard/gametest/**'
+    }
+    gameTest {
+        java {
+            srcDir 'src/main/java'
+            include 'com/scarasol/fungalhazard/gametest/**'
+        }
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += output + compileClasspath + sourceSets.main.runtimeClasspath
+    }
+    test {
+        compileClasspath += sourceSets.gameTest.output
+        runtimeClasspath += sourceSets.gameTest.output
+    }
+}
+
 println "Java: ${System.getProperty 'java.version'}, JVM: ${System.getProperty 'java.vm.version'} (${System.getProperty 'java.vendor'}), Arch: ${System.getProperty 'os.arch'}"
 def fhRunDir = providers.gradleProperty("fh.runDir").orElse("run")
 def fhDataRunDir = providers.gradleProperty("fh.dataRunDir").orElse("run-data")
@@ -106,6 +125,11 @@ minecraft {
         // The gametest system is also enabled by default for other run configs under the /test command.
         gameTestServer {
             property 'forge.enabledGameTestNamespaces', "${mod_id},minecraft"
+            mods {
+                "${mod_id}" {
+                    source sourceSets.gameTest
+                }
+            }
         }
 
         data {
@@ -248,6 +272,8 @@ tasks.named('processResources', ProcessResources).configure {
 
 // Example for how to get properties into the manifest for reading at runtime.
 tasks.named('jar', Jar).configure {
+    exclude 'com/scarasol/fungalhazard/gametest/**'
+
     manifest {
         attributes([
                 'Specification-Title'     : mod_id,
@@ -283,7 +309,7 @@ publishing {
     }
 }
 
-tasks.withType(JavaCompile).configureEach {
+tasks.named('compileJava', JavaCompile).configure {
     source(fileTree('NyfsSpiders-1.20.x/Common/src/main/java') {
         include 'com/nyfaria/nyfsspiders/common/entity/movement/AdvancedPathFinder.java'
         include 'com/nyfaria/nyfsspiders/common/entity/movement/AdvancedWalkNodeProcessor.java'
@@ -291,11 +317,32 @@ tasks.withType(JavaCompile).configureEach {
         include 'com/nyfaria/nyfsspiders/common/entity/movement/DirectionalPathPoint.java'
         include 'com/nyfaria/nyfsspiders/common/entity/movement/IAdvancedPathFindingEntity.java'
     })
+}
+
+tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8' // Use the UTF-8 charset for Java compilation
 }
 
 tasks.named('test', Test).configure {
     useJUnitPlatform()
+}
+
+tasks.register('verifyGameTestSourceSetIsolation') {
+    doLast {
+        def leaked = sourceSets.main.allJava.files.findAll {
+            it.toPath().toString().replace('\\', '/').contains('/com/scarasol/fungalhazard/gametest/')
+        }
+        if (!leaked.isEmpty()) {
+            throw new GradleException("GameTest sources leaked into main: ${leaked}")
+        }
+        if (sourceSets.gameTest.allJava.files.isEmpty()) {
+            throw new GradleException('gameTest source set contains no Java sources')
+        }
+    }
+}
+
+tasks.named('check').configure {
+    dependsOn tasks.named('verifyGameTestSourceSetIsolation')
 }
 
 tasks.register('printTestRuntimeClasspath') {

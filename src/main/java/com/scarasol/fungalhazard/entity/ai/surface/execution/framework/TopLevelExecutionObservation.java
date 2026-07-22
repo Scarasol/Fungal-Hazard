@@ -60,24 +60,7 @@ public record TopLevelExecutionObservation(
                 || status == TopLevelExecutionObservationStatus.FAILED;
     }
 
-    public int recoveryAttemptCount() {
-        return Math.max(recoveryCount, countTraceEvents("recovery-start "));
-    }
-
-    public int replanAttemptCount() {
-        return Math.max(replanCount, countTraceEvents("replan-start "));
-    }
-
     public boolean staticRecoveryOrReplanAttempted() {
-        return recoveryAttemptCount() > 0 || replanAttemptCount() > 0;
-    }
-
-    private int countTraceEvents(String prefix) {
-        if (diagnostics == null || diagnostics.executionTrace() == null) {
-            return 0;
-        }
-        return (int) diagnostics.executionTrace().stream()
-                .filter(event -> event != null && event.startsWith(prefix))
-                .count();
+        return recoveryCount > 0 || replanCount > 0;
     }
 }

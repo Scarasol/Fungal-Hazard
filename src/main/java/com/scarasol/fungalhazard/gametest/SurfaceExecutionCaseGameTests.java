@@ -64,6 +64,21 @@ public final class SurfaceExecutionCaseGameTests {
         runCaseBatch(helper, "large", TopLevelExecutionBodyProfiles.LARGE, TopLevelImplementationId.OUR_V2, SurfacePathFollowerConfig.v2Default());
     }
 
+    @GameTest(templateNamespace = "minecraft", template = EMPTY_TEMPLATE, batch = "surface_execution_cases", timeoutTicks = 200)
+    public static void userCasesNyfSmall(GameTestHelper helper) {
+        runCaseBatch(helper, "small", TopLevelExecutionBodyProfiles.SMALL, TopLevelImplementationId.NYF, SurfacePathFollowerConfig.v2Default());
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = EMPTY_TEMPLATE, batch = "surface_execution_cases", timeoutTicks = 200)
+    public static void userCasesNyfDefault(GameTestHelper helper) {
+        runCaseBatch(helper, "default", TopLevelExecutionBodyProfiles.DEFAULT, TopLevelImplementationId.NYF, SurfacePathFollowerConfig.v2Default());
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = EMPTY_TEMPLATE, batch = "surface_execution_cases", timeoutTicks = 200)
+    public static void userCasesNyfLarge(GameTestHelper helper) {
+        runCaseBatch(helper, "large", TopLevelExecutionBodyProfiles.LARGE, TopLevelImplementationId.NYF, SurfacePathFollowerConfig.v2Default());
+    }
+
     private static void runCaseBatch(GameTestHelper helper,
                                      String bodyProfile,
                                      SurfaceTraversalBody body,

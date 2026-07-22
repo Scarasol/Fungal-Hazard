@@ -276,9 +276,7 @@ final class OurV2TopLevelGameTestAdapter implements TopLevelExecutionAdapter {
         LevelSurfaceWorldView world = new LevelSurfaceWorldView(level);
         ExecutionAwareSurfacePathPlanner executionAwarePlanner = new ExecutionAwareSurfacePathPlanner(
                 world,
-                body,
-                new com.scarasol.fungalhazard.entity.ai.surface.execution.LocalTransitionResolver(),
-                new com.scarasol.fungalhazard.entity.ai.surface.execution.SurfaceEdgeValidator()
+                body
         );
         List<SurfacePathNode> executionAware = executionAwarePlanner.findBestPath(placement.startPos(), placement.goalPos());
         if (executionAware != null && !executionAware.isEmpty()) {
@@ -293,7 +291,7 @@ final class OurV2TopLevelGameTestAdapter implements TopLevelExecutionAdapter {
                 placement.goalSide()
         );
         if (direct != null && !direct.isEmpty()
-                && (!requiresStrictBodyAwareFallback() || executionAwarePlanner.acceptsCandidatePath(direct))) {
+                && executionAwarePlanner.acceptsCandidatePath(direct)) {
             return new ResolvedPath(direct, TopLevelExecutionPathSource.ASTAR_DIRECT);
         }
 
@@ -305,13 +303,9 @@ final class OurV2TopLevelGameTestAdapter implements TopLevelExecutionAdapter {
 
         SurfacePathPlanner.PlannedSurfacePath planned = SurfacePathPlanner.findBestPath(pathFinder, world, resolvedStart, resolvedGoal);
         return planned == null
-                || (requiresStrictBodyAwareFallback() && !executionAwarePlanner.acceptsCandidatePath(planned.nodes()))
+                || !executionAwarePlanner.acceptsCandidatePath(planned.nodes())
                 ? new ResolvedPath(null, TopLevelExecutionPathSource.MISSING)
                 : new ResolvedPath(planned.nodes(), TopLevelExecutionPathSource.PLANNER_FALLBACK);
-    }
-
-    private boolean requiresStrictBodyAwareFallback() {
-        return body.width() > 2.0D;
     }
 
     private TopLevelExecutionObservation failed(TopLevelExecutionProfile profile,

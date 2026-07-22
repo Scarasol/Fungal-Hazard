@@ -7,11 +7,8 @@ public record SurfacePathFollowerConfig(
         int maxTicks,
         double minimumProgressPerTick,
         int maxRecoveryAttemptsPerEdge,
-        boolean allowEdgeRebuildRecovery,
-        boolean allowLogicalRollbackRecovery,
         boolean allowExplicitInvalidation,
-        boolean allowGlobalReplanRecovery,
-        boolean captureTickTrace
+        boolean allowGlobalReplanRecovery
 ) {
 
     public SurfacePathFollowerConfig {
@@ -44,9 +41,6 @@ public record SurfacePathFollowerConfig(
                 1.0E-4D,
                 1,
                 false,
-                false,
-                false,
-                false,
                 false
         );
     }
@@ -60,10 +54,7 @@ public record SurfacePathFollowerConfig(
                 1.0E-4D,
                 3,
                 true,
-                true,
-                true,
-                true,
-                false
+                true
         );
     }
 
@@ -75,27 +66,8 @@ public record SurfacePathFollowerConfig(
                 maxTicks,
                 minimumProgressPerTick,
                 maxRecoveryAttemptsPerEdge,
-                allowEdgeRebuildRecovery,
-                allowLogicalRollbackRecovery,
                 allowExplicitInvalidation,
-                allowGlobalReplanRecovery,
-                captureTickTrace
-        );
-    }
-
-    public SurfacePathFollowerConfig withTickTrace(boolean captureTickTrace) {
-        return new SurfacePathFollowerConfig(
-                stepDistancePerTick,
-                waypointReachDistance,
-                stallTimeoutTicks,
-                maxTicks,
-                minimumProgressPerTick,
-                maxRecoveryAttemptsPerEdge,
-                allowEdgeRebuildRecovery,
-                allowLogicalRollbackRecovery,
-                allowExplicitInvalidation,
-                allowGlobalReplanRecovery,
-                captureTickTrace
+                allowGlobalReplanRecovery
         );
     }
 }

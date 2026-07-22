@@ -290,9 +290,7 @@ public final class OurV2TopLevelExecutionAdapter implements TopLevelExecutionAda
 
         ExecutionAwareSurfacePathPlanner executionAwarePlanner = new ExecutionAwareSurfacePathPlanner(
                 fixture.world(),
-                body,
-                new com.scarasol.fungalhazard.entity.ai.surface.execution.LocalTransitionResolver(),
-                new com.scarasol.fungalhazard.entity.ai.surface.execution.SurfaceEdgeValidator()
+                body
         );
         List<SurfacePathNode> executionAware = executionAwarePlanner.findBestPath(fixture.startPos(), fixture.goalPos());
         if (executionAware != null && !executionAware.isEmpty()) {
@@ -307,7 +305,7 @@ public final class OurV2TopLevelExecutionAdapter implements TopLevelExecutionAda
                 fixture.goalSide()
         );
         if (direct != null && !direct.isEmpty()
-                && (!requiresStrictBodyAwareFallback() || executionAwarePlanner.acceptsCandidatePath(direct))) {
+                && executionAwarePlanner.acceptsCandidatePath(direct)) {
             return new ResolvedPath(direct, TopLevelExecutionPathSource.ASTAR_DIRECT);
         }
 
@@ -324,13 +322,9 @@ public final class OurV2TopLevelExecutionAdapter implements TopLevelExecutionAda
                 resolvedGoal
         );
         return planned == null
-                || (requiresStrictBodyAwareFallback() && !executionAwarePlanner.acceptsCandidatePath(planned.nodes()))
+                || !executionAwarePlanner.acceptsCandidatePath(planned.nodes())
                 ? new ResolvedPath(null, TopLevelExecutionPathSource.MISSING)
                 : new ResolvedPath(planned.nodes(), TopLevelExecutionPathSource.PLANNER_FALLBACK);
-    }
-
-    private boolean requiresStrictBodyAwareFallback() {
-        return body.width() > 2.0D;
     }
 
     private boolean isCorrect(TopLevelExecutionProfile profile,

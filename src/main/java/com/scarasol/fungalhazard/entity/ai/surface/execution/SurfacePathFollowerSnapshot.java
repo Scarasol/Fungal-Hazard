@@ -7,8 +7,6 @@ public record SurfacePathFollowerSnapshot(
         int edgeIndex,
         int waypointIndex,
         boolean hasActivePlan,
-        boolean hasNextPlan,
-        boolean hasFallbackPlan,
         Vec3 currentPosition,
         AttachmentState attachmentState,
         TransitionKind activeKind

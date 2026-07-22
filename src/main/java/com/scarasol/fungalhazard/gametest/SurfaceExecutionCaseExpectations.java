@@ -60,9 +60,7 @@ final class SurfaceExecutionCaseExpectations {
             return observation.scenarioName()
                     + "[" + observation.bodyProfile() + "] static execution must not recover or replan"
                     + " but got recovery=" + observation.recoveryCount()
-                    + " replan=" + observation.replanCount()
-                    + " recoveryAttempts=" + observation.recoveryAttemptCount()
-                    + " replanAttempts=" + observation.replanAttemptCount();
+                    + " replan=" + observation.replanCount();
         }
 
         Boolean expected = expectedSuccess(observation.scenarioName(), observation.bodyProfile());

@@ -2,6 +2,7 @@ package com.scarasol.fungalhazard.entity.ai.surface.execution;
 
 import com.scarasol.fungalhazard.entity.ai.surface.SurfacePathNode;
 import com.scarasol.fungalhazard.entity.ai.surface.SurfaceWorldView;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -9,15 +10,13 @@ import java.util.List;
 public class SurfacePathExecutionAnalyzer {
 
     private final LocalTransitionResolver transitionResolver;
-    private final SurfaceEdgeValidator edgeValidator;
 
     public SurfacePathExecutionAnalyzer() {
-        this(new LocalTransitionResolver(), new SurfaceEdgeValidator());
+        this(new LocalTransitionResolver());
     }
 
-    public SurfacePathExecutionAnalyzer(LocalTransitionResolver transitionResolver, SurfaceEdgeValidator edgeValidator) {
+    public SurfacePathExecutionAnalyzer(LocalTransitionResolver transitionResolver) {
         this.transitionResolver = transitionResolver;
-        this.edgeValidator = edgeValidator;
     }
 
     public PathAnalysis analyze(SurfaceWorldView world, SurfaceTraversalBody body, List<SurfacePathNode> path) {
@@ -25,12 +24,19 @@ public class SurfacePathExecutionAnalyzer {
             return PathAnalysis.success(List.of());
         }
 
-        List<LocalTransitionPlan> plans = new ArrayList<>(Math.max(0, path.size() - 1));
-        for (int i = 1; i < path.size(); i++) {
-            SurfacePathNode fromNode = path.get(i - 1);
-            SurfacePathNode toNode = path.get(i);
+        SurfaceNodeEvaluator evaluator = new SurfaceNodeEvaluator(world, body);
+        List<SurfacePathNode> normalized = evaluator.normalizePath(path);
+        if (normalized == null) {
+            return PathAnalysis.failure(0, List.of(), "path has no connected occupancy-region interpretation");
+        }
 
-            LocalTransitionPlan plan = transitionResolver.resolve(world, body, fromNode, toNode);
+        Vec3 current = evaluator.anchor(normalized.get(0));
+        List<LocalTransitionPlan> plans = new ArrayList<>(normalized.size() - 1);
+        for (int i = 1; i < normalized.size(); i++) {
+            SurfacePathNode fromNode = normalized.get(i - 1);
+            SurfacePathNode toNode = normalized.get(i);
+
+            LocalTransitionPlan plan = transitionResolver.resolve(world, body, evaluator, fromNode, toNode, current);
             if (plan == null) {
                 return PathAnalysis.failure(
                         i - 1,
@@ -41,10 +47,7 @@ public class SurfacePathExecutionAnalyzer {
             }
 
             plans.add(plan);
-            SurfaceEdgeValidator.ValidationResult validation = edgeValidator.validate(world, body, plan);
-            if (!validation.valid()) {
-                return PathAnalysis.failure(i - 1, plans, validation.message());
-            }
+            current = plan.waypoints().get(plan.waypoints().size() - 1).target();
         }
 
         return PathAnalysis.success(plans);

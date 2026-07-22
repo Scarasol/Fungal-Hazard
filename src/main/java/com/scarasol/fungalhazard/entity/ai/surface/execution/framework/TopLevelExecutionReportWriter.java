@@ -105,8 +105,6 @@ public final class TopLevelExecutionReportWriter {
             numberField(builder, 3, "maxPauseStreak", observation.maxPauseStreak(), true);
             numberField(builder, 3, "recoveryCount", observation.recoveryCount(), true);
             numberField(builder, 3, "replanCount", observation.replanCount(), true);
-            numberField(builder, 3, "recoveryAttemptCount", observation.recoveryAttemptCount(), true);
-            numberField(builder, 3, "replanAttemptCount", observation.replanAttemptCount(), true);
             booleanField(builder, 3, "staticReplanViolation", observation.staticRecoveryOrReplanAttempted(), true);
             field(builder, 3, "message", observation.message(), true);
             builder.append(indent(3)).append("\"timing\": {\n");
@@ -119,11 +117,8 @@ public final class TopLevelExecutionReportWriter {
             numberField(builder, 4, "directAStarNanos", observation.diagnostics().timing().directAStarNanos(), true);
             numberField(builder, 4, "plannerFallbackNanos", observation.diagnostics().timing().plannerFallbackNanos(), true);
             numberField(builder, 4, "plannerSearchNanos", observation.diagnostics().timing().plannerSearchNanos(), true);
-            numberField(builder, 4, "plannerCandidateRejectNanos", observation.diagnostics().timing().plannerCandidateRejectNanos(), true);
-            numberField(builder, 4, "plannerOccupancyNanos", observation.diagnostics().timing().plannerOccupancyNanos(), true);
-            numberField(builder, 4, "plannerOccupancyChecks", observation.diagnostics().timing().plannerOccupancyChecks(), true);
-            numberField(builder, 4, "plannerTransitionNanos", observation.diagnostics().timing().plannerTransitionNanos(), true);
-            numberField(builder, 4, "plannerTransitionChecks", observation.diagnostics().timing().plannerTransitionChecks(), false);
+            numberField(builder, 4, "plannerNodeEvaluationNanos", observation.diagnostics().timing().plannerNodeEvaluationNanos(), true);
+            numberField(builder, 4, "plannerNodeEvaluationChecks", observation.diagnostics().timing().plannerNodeEvaluationChecks(), false);
             builder.append(indent(3)).append("},\n");
             builder.append(indent(3)).append("\"diagnostics\": {\n");
             field(builder, 4, "pathSource", observation.diagnostics().pathSource().name(), true);
@@ -139,7 +134,6 @@ public final class TopLevelExecutionReportWriter {
             booleanField(builder, 4, "referencePathExecutable", observation.diagnostics().referencePathExecutable(), true);
             field(builder, 4, "referencePathExecutionMessage", observation.diagnostics().referencePathExecutionMessage(), true);
             booleanField(builder, 4, "resolvedPathMatchesReference", observation.diagnostics().resolvedPathMatchesReference(), true);
-            stringArrayField(builder, 4, "executionTrace", observation.diagnostics().executionTrace(), true);
             field(builder, 4, "executionTickTracePath", observation.diagnostics().executionTickTracePath(), true);
             builder.append(indent(4)).append("\"plannerDecision\": {\n");
             booleanField(builder, 5, "executionAwarePathFound", observation.diagnostics().plannerDecision().executionAwarePathFound(), true);
@@ -180,11 +174,9 @@ public final class TopLevelExecutionReportWriter {
                 booleanField(builder, 7, "candidateExecutable", attempt.candidateExecutable(), true);
                 field(builder, 7, "candidateExecutionMessage", attempt.candidateExecutionMessage(), true);
                 field(builder, 7, "candidateFailedEdge", attempt.candidateFailedEdge(), true);
-                field(builder, 7, "failureCategory", attempt.failureCategory(), true);
                 field(builder, 7, "failureReason", attempt.failureReason(), true);
                 field(builder, 7, "failureNodesSignature", attempt.failureNodesSignature(), true);
                 numberField(builder, 7, "searchNanos", attempt.searchNanos(), true);
-                numberField(builder, 7, "candidateRejectNanos", attempt.candidateRejectNanos(), true);
                 numberField(builder, 7, "totalNanos", attempt.totalNanos(), false);
                 builder.append(indent(6)).append("}");
                 if (plannerAttemptIterator.hasNext()) {

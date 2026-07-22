@@ -2,8 +2,10 @@ package com.scarasol.fungalhazard.gametest;
 
 import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfacePathFollowerResult;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfacePathFollowerStatus;
-import com.scarasol.fungalhazard.entity.ai.surface.execution.SurfacePathFollowerTickTrace;
 import com.scarasol.fungalhazard.entity.ai.surface.execution.framework.TopLevelExecutionPathSource;
+import com.scarasol.fungalhazard.entity.ai.surface.SurfacePathNode;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -12,6 +14,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -22,21 +25,20 @@ class SurfaceExecutionTickTraceWriterTest {
 
     @Test
     void writesOneStructuredFileForOneCase() throws IOException {
-        SurfacePathFollowerTickTrace tick = new SurfacePathFollowerTickTrace(
+        SurfaceExecutionTickTrace tick = new SurfaceExecutionTickTrace(
                 3,
                 "fail",
                 "FAILED",
                 1,
                 2,
                 new Vec3(1.0D, 2.0D, 3.0D),
-                new Vec3(2.0D, 2.0D, 3.0D),
-                1.0D,
                 "DIRECT",
                 "down",
                 false,
                 1,
                 1,
-                "blocked"
+                "blocked",
+                Map.of("diagnosticScope", "GAME_TEST_OBSERVER")
         );
         SurfacePathFollowerResult result = new SurfacePathFollowerResult(
                 SurfacePathFollowerStatus.FAILED,
@@ -50,9 +52,7 @@ class SurfaceExecutionTickTraceWriterTest {
                 0,
                 0,
                 tick.position(),
-                "blocked",
-                List.of("replan-start anchor=(0,0,0):down goal=(1,0,0):down", "fail edge=1"),
-                List.of(tick)
+                "blocked"
         );
 
         Path output = SurfaceExecutionTickTraceWriter.write(
@@ -61,13 +61,18 @@ class SurfaceExecutionTickTraceWriterTest {
                 "large",
                 "case21",
                 TopLevelExecutionPathSource.EXECUTION_AWARE,
-                result
+                List.of(
+                        new SurfacePathNode(BlockPos.ZERO, Direction.DOWN),
+                        new SurfacePathNode(BlockPos.ZERO.east(), Direction.DOWN)
+                ),
+                result,
+                List.of(tick)
         );
 
         String json = Files.readString(output);
         assertTrue(json.contains("\"scenario\": \"case21\""));
         assertTrue(json.contains("\"phase\": \"fail\""));
-        assertTrue(json.contains("\"distanceToTarget\": 1.0"));
-        assertTrue(json.contains("\"replanAttemptCount\": 1"));
+        assertTrue(json.contains("\"diagnosticScope\": \"GAME_TEST_OBSERVER\""));
+        assertTrue(json.contains("(0,0,0):down"));
     }
 }
